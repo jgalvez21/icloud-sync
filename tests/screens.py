@@ -3,7 +3,7 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview skipped about".split()
 
 THEMED = ("dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
@@ -65,6 +65,8 @@ def child(name, out):
             page.picker.toggle("Work/Clients"); yield
             if name == "choose_preview":
                 page._preview(); yield; yield
+        if name == "skipped":
+            yield; win.show_screen("skipped"); yield; yield
         if name == "openwith":
             from icloud_sync.ui.openwith import OpenWith
             yield

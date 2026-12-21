@@ -12,10 +12,12 @@ from .preview import Preview
 from .progress import SyncButton
 from .setup import Setup
 from .signin import SignIn
+from .skipped import Skipped
 
 PLACES = [("iCloud", None), ("iCloud Drive", "ics-cloud-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
-          ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic")]
+          ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic"),
+          ("Can't sync", "ics-problem-symbolic")]
 LIGHTS = "close,minimize,maximize:"
 NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "move-to", "properties", "keep-here", "trash", "save-copy")
 ACCELS = {"back": ["<Alt>Left", "<Ctrl>bracketleft"], "forward": ["<Alt>Right", "<Ctrl>bracketright"],
@@ -302,6 +304,8 @@ class Window(Adw.ApplicationWindow):
             self.banner.set_button_label(button)
         self.banner.set_revealed(bool(said))
         self.rows["Conflicts"].badge.set_label(str(s["conflicts"] or ""))
+        self.rows["Can't sync"].badge.set_label(str(len(s["skipped"]) or ""))
+        self.rows["Can't sync"].set_visible(bool(s["skipped"] or s.get("ignored")))
         self.rows["iCloud Drive"].sync.update(None if s["sync_path"] else s)
         self.rows["Synced files"].sync.update(s if s["sync_path"] else None)
         self.rows["Synced files"].set_visible(bool(s["sync_path"]))
@@ -333,6 +337,8 @@ class Window(Adw.ApplicationWindow):
     # --- moving around
 
     def go_place(self, name):
+        if name == "Can't sync":
+            return self.show_screen("skipped")
         if name == "Synced files":
             self.go("folder", self.status["sync_path"] or "")
         else:
@@ -665,7 +671,7 @@ class Window(Adw.ApplicationWindow):
         elif screen == "conflicts":
             self.go("conflicts", "")
         elif screen == "skipped":
-            self.go("folder", self.status["sync_path"] or "")
+            Skipped(self.service, self.toast).present(self)
         elif screen == "retry":
             self.sync_now()
         elif screen == "resume":

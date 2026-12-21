@@ -24,13 +24,31 @@ class SyncResult:
     detail: str = ""
     skipped: list = field(default_factory=list)
 
-_BAD_FILE = re.compile(r"ERROR : (?!Bisync )(.+?): (?:Failed to copy|corrupted on transfer|error reading source|failed to open source)", re.I)
+_BAD_FILE = re.compile(r"ERROR : (?!Bisync )(.+?): ((?:Failed to copy|corrupted on transfer|error reading source|failed to open source).*)$",
+                       re.I | re.M)
+_WHY = [(re.compile(r"sizes? differ", re.I), "iCloud sends a different size than it lists. This happens with some "
+                                             "GarageBand, Pages and Keynote files."),
+        (re.compile(r"hash(es)? differ|corrupted", re.I), "The copy didn't match the original."),
+        (re.compile(r"permission denied", re.I), "This computer won't let the app read or write it."),
+        (re.compile(r"name too long", re.I), "Its name is too long for this computer."),
+        (re.compile(r"no space left", re.I), "The disk is full.")]
+
+def _why(message):
+    """A plain reason for rclone's error about one file."""
+    for pattern, text in _WHY:
+        if pattern.search(message):
+            return text
+    return message.split(": ", 1)[-1][:160]
 
 _PART_NAME = re.compile(rf"\.[0-9a-f]{{8}}{re.escape(PARTIAL)}$")
 
 def _bad_files(log):
     """The files rclone couldn't copy. A bad download is reported under its temporary name."""
-    return {_PART_NAME.sub("", name) for name in _BAD_FILE.findall(log)}
+    return set(_bad_reasons(log))
+
+def _bad_reasons(log):
+    """{file: why} for the files rclone couldn't copy."""
+    return {_PART_NAME.sub("", name): _why(message) for name, message in _BAD_FILE.findall(log)}
 
 _OUT_OF_SYNC = re.compile(r"not (?:found|equal) in .* - (.+)$", re.M)
 
@@ -52,6 +70,7 @@ class Syncer:
         self.machine, self.recovery, self.state_dir = machine, Path(recovery), Path(state_dir)
         self._marker, self._work = self.state_dir / "folder.json", self.state_dir / "bisync"
         self._skip_file, self._good = self.state_dir / "skipped.json", self.state_dir / "good"
+        self._ignore_file = self.state_dir / "ignored.json"     # files you chose to leave out for good
         self._running = self.state_dir / "running.json"     # there from the start of a sync until one succeeds
 
     # --- the folder itself
@@ -146,10 +165,34 @@ class Syncer:
         """Files iCloud or the disk wouldn't hand over. They're left alone on both sides."""
         return sorted(self._skips())
 
-    def retry_skipped(self):
+    def skip_details(self):
+        """{file: {"why": reason, "at": when it last failed}}"""
+        return {p: {"why": s.get("why") or "It couldn't be copied.", "at": s.get("at") or 0} for p, s in self._skips().items()}
+
+    def ignored_files(self):
+        try:
+            return sorted(json.loads(self._ignore_file.read_text()))
+        except (OSError, ValueError):
+            return []
+
+    def ignore(self, paths):
+        """Stop trying these: they're left out of syncing for good, and no longer reported.
+        Only files that can't sync now, so they're left out already and nothing looks deleted."""
+        skips = self._skips()
+        chosen = [p for p in paths if p in skips]
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        save(self._ignore_file, json.dumps(sorted(set(self.ignored_files()) | set(chosen))))
+        self._save_skips({p: s for p, s in skips.items() if p not in chosen})
+
+    def unignore(self, paths):
+        """Sync these again. If they differ on each side, both versions are kept."""
+        save(self._ignore_file, json.dumps([p for p in self.ignored_files() if p not in paths]))
+
+    def retry_skipped(self, paths=None):
+        """Try these again at the next sync, or all of them."""
         skips = self._skips()
         if skips:
-            self._save_skips({p: {**s, "at": 0} for p, s in skips.items()})
+            self._save_skips({p: {**s, "at": 0} if paths is None or p in paths else s for p, s in skips.items()})
 
     def _seen(self, path):
         try:
@@ -263,9 +306,10 @@ class Syncer:
                 for lock in self._work.glob("*.lck"):
                     lock.unlink()       # only this service syncs here, so a lock is left over from a crash
                 skipped = self._skips()
+                left_out = [*skipped, *self.ignored_files()]
                 # rclone applies the exclusions first, then the selection's rules
                 chosen = {"FilterRule": self.rules} if self.rules else {}
-                extra = {"_filter": {**({"ExcludeRule": [_literal(p) for p in skipped]} if skipped else {}), **chosen}}
+                extra = {"_filter": {**({"ExcludeRule": [_literal(p) for p in left_out]} if left_out else {}), **chosen}}
                 extra = extra if extra["_filter"] else {}
                 force_now, force = force, False     # each permission covers one attempt
                 try:
@@ -287,12 +331,13 @@ class Syncer:
                             raise RcloneError(ErrorKind.MASS_DELETE, "too many deletes") from None
                         force = True
                         continue
-                    bad = _bad_files(e.raw) - set(skipped)
+                    reasons = _bad_reasons(e.raw)
+                    bad = set(reasons) - set(skipped)
                     if not bad or e.kind in (ErrorKind.OFFLINE, ErrorKind.AUTH, ErrorKind.MASS_DELETE):
                         raise
                     old = self._put_back(backup, bad)
-                    self._save_skips({**skipped, **{p: {"at": time.time(), "seen": self._seen(p), "old": p in old}
-                                                    for p in bad}})
+                    self._save_skips({**skipped, **{p: {"at": time.time(), "seen": self._seen(p), "old": p in old,
+                                                        "why": reasons[p]} for p in bad}})
                     error = e
             raise error
         except RcloneError:

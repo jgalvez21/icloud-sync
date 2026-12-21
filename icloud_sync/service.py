@@ -14,7 +14,8 @@ XML = f"""<node><interface name="{NAME}">
 <signal name="Changed"><arg type="s"/></signal></interface></node>"""
 METHODS = {"status", "list", "peek", "fetch", "search", "recent", "conflicts", "conflict_items", "open", "save_copy", "mkdir", "upload", "move", "trash",
            "preview_sync", "setup_sync", "stop_syncing", "sync_now", "restart_sync", "pause", "resume", "decide",
-           "unlock", "start_over", "begin_sign_in", "answer", "cancel_sign_in"}
+           "unlock", "start_over", "begin_sign_in", "answer", "cancel_sign_in",
+           "skipped_items", "ignore", "unignore", "retry"}
 log = logging.getLogger("icloud-sync")
 
 class Service:

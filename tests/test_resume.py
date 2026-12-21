@@ -102,6 +102,17 @@ class WrongSizeTest(RcloneCase):
         self.files["Docs/later.band"] = b"z" * 90; self.files["b.txt"] = b"b"; r = self.s.run(); self.assertTrue(r.ok, r)
         self.assertEqual((len(r.skipped), (self.local / "b.txt").read_bytes(), len(tree(self.local))), (3, b"b", 3))
 
+    def test_says_why_and_can_be_ignored_for_good(self):
+        r = self.s.combine(); self.assertTrue(r.ok, r)
+        why = self.s.skip_details()
+        self.assertEqual(set(why), {self.band, "Docs/Tema [2].band"})
+        self.assertIn("different size", why[self.band]["why"]); self.assertGreater(why[self.band]["at"], 0)
+        self.s.ignore([self.band])
+        self.assertEqual((self.s.skipped(), self.s.ignored_files()), (["Docs/Tema [2].band"], [self.band]))
+        self.s.retry_skipped(); tries = self.tries; r = self.s.run(); self.assertTrue(r.ok, r)
+        self.assertNotIn(self.band, r.skipped); self.assertFalse((self.local / self.band).exists())
+        self.s.unignore([self.band]); self.assertEqual(self.s.ignored_files(), [])
+
     def test_wrong_name_saved_by_an_older_version(self):
         self.s.state_dir.mkdir(); self.s._save_skips({f"{self.band}.8f19edb1.icsync-part": {"at": time.time(), "seen": None, "old": False}})
         r = self.s.combine(); self.assertTrue(r.ok, r); self.assertEqual(r.skipped, sorted([self.band, "Docs/Tema [2].band"]))

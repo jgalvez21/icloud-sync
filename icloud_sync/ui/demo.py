@@ -29,7 +29,7 @@ FILES = {"": [item("Family", hours=50), item("Pages", hours=300), item("Work", s
 class DemoService:
     def __init__(self, **status):
         self.state = {"state": "idle", "message": "", "days_left": 23, "last_sync": (NOW - timedelta(minutes=2)).isoformat(),
-                      "conflicts": 1, "skipped": ["Slides.key"], "sync_path": "Work", "local_path": "/home/you/Work", "selection": None, "can_delete": True, "recovered": "", "progress": None, "next_try": None, **status}
+                      "conflicts": 1, "skipped": ["Slides.key"], "ignored": 1, "sync_path": "Work", "local_path": "/home/you/Work", "selection": None, "can_delete": True, "recovered": "", "progress": None, "next_try": None, **status}
         self.fail, self.stale, self.listener, self.calls = None, False, None, []
 
     def on_changed(self, callback): self.listener = callback
@@ -57,6 +57,14 @@ class DemoService:
     def do_peek(self, path): return None
     def do_fetch(self, path, *_): return self.do_open(path)
     def do_status(self): return dict(self.state)
+    def do_skipped_items(self):
+        return {"items": [{"path": "Work/Slides.key", "name": "Slides.key", "folder": "Work", "at": 1797889564,
+                           "why": "iCloud sends a different size than it lists. This happens with some GarageBand, Pages and Keynote files."}]
+                          if self.state["skipped"] else [],
+                "ignored": [{"path": "Old/Song.band", "name": "Song.band", "folder": "Old"}] if self.state.get("ignored") else []}
+    def do_ignore(self, paths): self.push(skipped=[], ignored=1 + len(paths))
+    def do_unignore(self, paths): self.push(ignored=0)
+    def do_retry(self, paths): pass
     def do_list(self, path): return {"items": FILES.get(path, []), "stale": self.stale}
     def do_search(self, text):
         return {"items": [i for f in FILES.values() for i in f if text.casefold() in i["name"].casefold()], "stale": False}

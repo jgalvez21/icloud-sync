@@ -159,6 +159,19 @@ def checks(win):
     assert win._keep_entry(File(demo.FILES[""][1])) == [("Keep on This Computer", "keep-here")] and win._keep_entry(File(demo.FILES[""][3])) == []
     assert win.local_path(File(demo.FILES[""][1])) is None and win.local_path(File(demo.FILES[""][0])) == "/home/you/iCloud Drive/Family"
     service.push(sync_path="Work", selection=None, local_path="/home/you/Work")
+    # files that can't sync: listed with why, and Try Again / Ignore / Sync Again
+    from icloud_sync.ui.skipped import Skipped
+    service.push(skipped=["Slides.key"], ignored=0); row = win.rows["Can't sync"]; assert row.get_visible() and row.badge.get_label() == "1"
+    sk = Skipped(service, print); sk.present(win)
+    labels = lambda: [w.get_label() for w in walk(sk.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]
+    titles = lambda: [w.get_title() for w in walk(sk.get_child()) if isinstance(w, Adw.ActionRow)]
+    until(lambda: "Try Again" in labels()); assert "Slides.key" in titles() and "Ignore" in labels()
+    next(w for w in walk(sk.get_child()) if isinstance(w, Gtk.Button) and w.get_label() == "Ignore").emit("clicked")
+    until(lambda: "Sync Again" in labels()); assert ("ignore", (["Work/Slides.key"],)) in service.calls and "Try Again" not in labels()
+    assert row.get_visible() and row.badge.get_label() == ""      # still there, so ignored files can be brought back
+    next(w for w in walk(sk.get_child()) if isinstance(w, Gtk.Button) and w.get_label() == "Sync Again").emit("clicked")
+    until(lambda: "No files are being left out." in titles()); assert not row.get_visible(); sk.close()
+    service.push(skipped=["Slides.key"], ignored=1)
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]

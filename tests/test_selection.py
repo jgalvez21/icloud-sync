@@ -103,3 +103,22 @@ class SelectiveSyncTest(RcloneCase):
         self.choose(["Work"])
         self.core.setup_sync("", str(self.local), None); self.core.tick()
         self.assertEqual(len(tree(self.local)), 6); self.assertIsNone(self.core.status()["selection"])
+
+
+class CantSyncTest(RcloneCase):
+    """The list of files that can't sync, with Try Again and Ignore, through the core."""
+    def test_list_ignore_and_bring_back(self):
+        cloud, local = self.tmp / "cloud", self.tmp / "Work"
+        (cloud / "Work").mkdir(parents=True); (cloud / "Work/a.txt").write_text("a")
+        settings = Settings(self.tmp / "s.json"); settings.update(signed_in=datetime.now(timezone.utc).isoformat())
+        core = Core(self.rc, settings, self.tmp / "data", base=str(cloud), machine="laptop", notify=lambda *a: None, online=lambda: True)
+        core.setup_sync("Work", str(local)); core.tick()
+        core.syncer._save_skips({"bad.band": {"at": 1, "seen": None, "old": False, "why": "iCloud sends a different size"}})
+        core._skipped = core.syncer.skipped()
+        found = core.skipped_items()
+        self.assertEqual(found["items"][0]["path"], "Work/bad.band"); self.assertEqual(found["items"][0]["folder"], "Work")
+        self.assertIn("different size", found["items"][0]["why"])
+        core.ignore(["Work/bad.band"])
+        self.assertEqual((core.status()["skipped"], core.status()["ignored"]), ([], 1))
+        self.assertEqual(core.skipped_items()["ignored"][0]["name"], "bad.band")
+        core.unignore(["Work/bad.band"]); self.assertEqual(core.status()["ignored"], 0)

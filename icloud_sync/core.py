@@ -85,7 +85,7 @@ class Core:
                 "recovered": str(self.data / "recovered"),
                 "skipped": self._skipped, "progress": self._progress, "next_try": self._next_try(), "resumed": self._syncing and self._resumed,
                 "sync_path": self.settings["sync_path"], "local_path": self.settings["local_path"],
-                "selection": self.settings["selection"]}
+                "selection": self.settings["selection"], "ignored": len(self.syncer.ignored_files()) if self.syncer else 0}
 
     @property
     def syncing(self):
@@ -473,6 +473,44 @@ class Core:
             self._work.release()
 
     # --- syncing
+
+    # --- files that can't sync
+
+    def _inner(self, path):
+        """An iCloud path as the synced folder sees it."""
+        root = self.settings["sync_path"] or ""
+        path = clean(path)
+        return path[len(root):].lstrip("/") if _inside(path, root) else None
+
+    def _outer(self, inner):
+        return "/".join(filter(None, [self.settings["sync_path"], inner]))
+
+    def skipped_items(self):
+        """What can't sync and why, and what you chose to leave out."""
+        syncer = self.syncer
+        if not syncer:
+            return {"items": [], "ignored": []}
+        item = lambda p: {"path": self._outer(p), "name": split(p)[1], "folder": self._outer(split(p)[0])}
+        return {"items": [{**item(p), **d} for p, d in sorted(syncer.skip_details().items())],
+                "ignored": [item(p) for p in syncer.ignored_files()]}
+
+    def _files_action(self, paths, act):
+        inner = [p for p in map(self._inner, paths) if p]
+        with self._between_syncs():
+            act(self.syncer, inner)
+            self._skipped = self.syncer.skipped()
+        self.scheduler.sync_now()
+        self.changed()
+
+    def ignore(self, paths):
+        self._files_action(paths, lambda s, inner: s.ignore(inner))
+
+    def unignore(self, paths):
+        self._files_action(paths, lambda s, inner: s.unignore(inner))
+
+    def retry(self, paths):
+        self._asked = True
+        self._files_action(paths, lambda s, inner: s.retry_skipped(inner))
 
     def sync_now(self):
         self._asked = True      # you'll hear when it's done, even if nothing changed
