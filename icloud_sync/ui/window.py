@@ -1,6 +1,7 @@
 """The main window."""
 from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from ..selection import covers
 from ..reminders import activity, ago, copying, fraction, next_check, progress_text
 from .about import About
 from .browser import Browser
@@ -16,7 +17,7 @@ PLACES = [("iCloud", None), ("iCloud Drive", "ics-cloud-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
           ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic")]
 LIGHTS = "close,minimize,maximize:"
-NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "move-to", "properties", "trash", "save-copy")
+NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "move-to", "properties", "keep-here", "trash", "save-copy")
 ACCELS = {"back": ["<Alt>Left", "<Ctrl>bracketleft"], "forward": ["<Alt>Right", "<Ctrl>bracketright"],
           "new-folder": ["<Ctrl><Shift>n"], "refresh": ["F5", "<Ctrl>r"], "search": ["<Ctrl>f"], "properties": ["<Ctrl>i", "<Alt>Return"],
           "view-icons": ["<Ctrl>1"], "view-list": ["<Ctrl>2"], "view-columns": ["<Ctrl>3"]}
@@ -175,7 +176,7 @@ class Window(Adw.ApplicationWindow):
                  "add-files": self.add_files, "refresh": self.load, "sync-now": self.sync_now, "pause": self.pause,
                  "setup": lambda: self.show_screen("setup"), "recovered": self.open_recovered, "about": lambda: About().present(self), "search": self.search.grab_focus,
                  "open": on_file(self.open), "open-with": on_file(self.open_with), "quick-look": on_file(self.quick_look), "rename": on_file(self.rename),
-                 "move-to": on_file(self.move_to), "properties": on_file(self.properties),
+                 "move-to": on_file(self.move_to), "properties": on_file(self.properties), "keep-here": on_file(self.keep_here),
                  "save-copy": on_file(self.save_copy), "trash": on_file(self.trash)}
         for name, view in self.view_buttons.items():
             table["view-" + name] = lambda view=view: view.set_active(True)
@@ -247,6 +248,9 @@ class Window(Adw.ApplicationWindow):
         """Where a synced file is on this computer. None for one that's only in iCloud."""
         root = self.status and self.status["sync_path"]
         if root is None or not (root == "" or (file.path + "/").startswith(root + "/")):
+            return None
+        chosen = self.status.get("selection")
+        if chosen is not None and not covers(chosen, file.path, file.is_dir):
             return None
         return str(Path(self.status["local_path"], file.path[len(root):].lstrip("/")))
 
@@ -590,7 +594,7 @@ class Window(Adw.ApplicationWindow):
             groups = [[("Open", "open"), *([("Open With…", "open-with")] * (not self.browser.selected().is_dir)),
                        ("Quick Look", "quick-look")],
                       [("Rename", "rename"), ("Move to…", "move-to"), ("Save a copy", "save-copy")],
-                      [("Properties", "properties")], [("Move to Trash", "trash")]]
+                      [*self._keep_entry(self.browser.selected()), ("Properties", "properties")], [("Move to Trash", "trash")]]
         else:
             groups = [[("New folder", "new-folder"), ("Add files", "add-files"), ("Refresh", "refresh")]]
         for group in groups:
@@ -608,7 +612,26 @@ class Window(Adw.ApplicationWindow):
 
     # --- screens opened by a banner, menu or notification
 
-    def _show_dialog(self, screen):
+    def _keep_entry(self, file):
+        """For a folder, when only some folders are kept: offer to keep it, or to stop keeping it."""
+        chosen = self.status and self.status.get("selection")
+        if not file.is_dir or chosen is None:
+            return []
+        if file.path in chosen["folders"]:
+            return [("Stop Keeping on This Computer", "keep-here")]
+        return [] if covers(chosen, file.path, True) else [("Keep on This Computer", "keep-here")]
+
+    def keep_here(self, file):
+        """Opens Change synced files with this folder ticked or unticked, to show what happens first."""
+        chosen = self.status.get("selection")
+        if not file.is_dir or chosen is None:
+            return
+        folders = [f for f in chosen["folders"] if f != file.path]
+        if file.path not in chosen["folders"]:
+            folders.append(file.path)
+        self._show_dialog("setup", {**self.status, "selection": {**chosen, "folders": folders}})
+
+    def _show_dialog(self, screen, current=None):
         dialog = Adw.Dialog(content_width=480, content_height=600)
 
         def finished():
@@ -618,7 +641,7 @@ class Window(Adw.ApplicationWindow):
             page = self._sign_in = SignIn(self.service, True, finished)
             dialog.connect("closed", lambda _: page.stop())
         else:
-            page = Setup(self.service, finished)
+            page = Setup(self.service, finished, current or self.status)
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=page, hscrollbar_policy=Gtk.PolicyType.NEVER))
         view.add_top_bar(Adw.HeaderBar(decoration_layout="close:", show_title=False))
         dialog.set_child(view)

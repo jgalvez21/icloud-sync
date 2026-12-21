@@ -4,7 +4,7 @@ from pathlib import Path
 from .safely import save
 
 class Settings:
-    defaults = {"signed_in": None, "last_reminder": None, "sync_path": None, "local_path": None,
+    defaults = {"signed_in": None, "last_reminder": None, "sync_path": None, "local_path": None, "selection": None,
                 "paused": False, "pending": None, "last_sync": None, "machine": None}
 
     def __init__(self, path):

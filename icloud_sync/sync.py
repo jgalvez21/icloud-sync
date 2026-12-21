@@ -46,8 +46,9 @@ def _join(fs, path):
     return fs + ("" if fs.endswith(":") else "/") + path
 
 class Syncer:
-    def __init__(self, rc, local, remote, machine, recovery, state_dir):
-        self.rc, self.local, self.remote = rc, Path(local), remote
+    def __init__(self, rc, local, remote, machine, recovery, state_dir, rules=None):
+        """rules: rclone filter rules when only part of iCloud Drive is kept here (see selection.py)."""
+        self.rc, self.local, self.remote, self.rules = rc, Path(local), remote, rules
         self.machine, self.recovery, self.state_dir = machine, Path(recovery), Path(state_dir)
         self._marker, self._work = self.state_dir / "folder.json", self.state_dir / "bisync"
         self._skip_file, self._good = self.state_dir / "skipped.json", self.state_dir / "good"
@@ -262,7 +263,10 @@ class Syncer:
                 for lock in self._work.glob("*.lck"):
                     lock.unlink()       # only this service syncs here, so a lock is left over from a crash
                 skipped = self._skips()
-                extra = {"_filter": {"ExcludeRule": [_literal(p) for p in skipped]}} if skipped else {}
+                # rclone applies the exclusions first, then the selection's rules
+                chosen = {"FilterRule": self.rules} if self.rules else {}
+                extra = {"_filter": {**({"ExcludeRule": [_literal(p) for p in skipped]} if skipped else {}), **chosen}}
+                extra = extra if extra["_filter"] else {}
                 force_now, force = force, False     # each permission covers one attempt
                 try:
                     self.rc.call("sync/bisync", {**params, **extra, "force": force_now})
@@ -318,7 +322,7 @@ class Syncer:
         for _ in range(4):
             try:
                 if not is_empty(self.local):
-                    found = preview(self.rc, self.local, self.remote)
+                    found = preview(self.rc, self.local, self.remote, self.rules)
                     repaired = set(self._repair(found.there)) if found.differ else set()
                     found = replace(found, differ=[p for p in found.differ if p not in repaired])
                     labelled += prepare(self.rc, self.local, self.remote, found, self.machine)
@@ -347,7 +351,7 @@ class Syncer:
         self._restore_record()      # rclone's own copy may have been cut off halfway
         def sync():
             if self._power_was_lost():
-                self._repair(listing(self.rc, self.remote))
+                self._repair(listing(self.rc, self.remote, self.rules))
             self._begin()
             self._follow_case_renames()
             self._bisync(force=allow_mass_delete)

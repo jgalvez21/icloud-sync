@@ -137,6 +137,28 @@ def checks(win):
     import tempfile; note = tempfile.NamedTemporaryFile(suffix=".txt", delete=False); note.write(b"hi"); note.close()
     o = OpenWith(note.name, "note.txt", print); o.present(win); assert o.list.get_row_at_index(0) is not None and o.always.get_title().startswith("Always use for"); o.close()
     for name in ("open-with", "move-to", "properties"): assert win.lookup_action(name) is not None
+    # Choosing folders with checkboxes, like on a Mac
+    from icloud_sync.ui.folderpicker import FolderPicker
+    from icloud_sync.ui.setup import Setup
+    pk = FolderPicker(service, None); until(lambda: "Work" in pk.nodes)
+    pk.toggle("Work"); assert pk.selection() == {"folders": ["Work"], "files": False, "loose": []} and pk.state("Work") == "on" and pk.state("Family") == "off"
+    pk._children(pk.nodes["Work"]); until(lambda: pk.nodes["Work"].names is not None)
+    inside = pk.nodes["Work"].names; assert "Clients" in inside
+    pk.toggle("Work/Clients"); assert pk.state("Work/Clients") == "off" and pk.state("Work") == "some" and pk.loose == {"Work"} and pk.chosen == {f"Work/{n}" for n in inside if n != "Clients"}
+    pk.toggle("Work"); assert pk.chosen == {"Work"} and pk.loose == set(); pk.toggle(pk.top.get_item(0).path); assert pk.selection()["files"]
+    # later: Change synced files starts from what's kept, offers to free space, and passes it all on
+    done = []; s = Setup(service, lambda: done.append(1), {"selection": {"folders": ["Pages"], "files": True, "loose": []}, "sync_path": "", "local_path": "/home/you/iCloud Drive"})
+    assert not s.everything and s.picker.selection() == {"folders": ["Pages"], "files": True, "loose": []} and s.go.get_sensitive()
+    s.picker.toggle("Family"); s._preview(); until(lambda: any(isinstance(w, Gtk.Button) and w.get_label() == "Start syncing" for w in walk(s)))
+    assert s.free is not None and s.free.get_active() and "310 files" in s.free.get_title()
+    next(w for w in walk(s) if isinstance(w, Gtk.Button) and w.get_label() == "Start syncing").emit("clicked"); until(lambda: done)
+    assert ("setup_sync", ("", "/home/you/iCloud Drive", {"folders": ["Family", "Pages"], "files": True, "loose": []}, True)) in service.calls
+    # the folder menu offers keeping a folder here, or not, once only some are kept
+    service.push(state="idle", sync_path="", selection={"folders": ["Family"], "files": False, "loose": []}, local_path="/home/you/iCloud Drive")
+    assert win._keep_entry(File(demo.FILES[""][0])) == [("Stop Keeping on This Computer", "keep-here")]
+    assert win._keep_entry(File(demo.FILES[""][1])) == [("Keep on This Computer", "keep-here")] and win._keep_entry(File(demo.FILES[""][3])) == []
+    assert win.local_path(File(demo.FILES[""][1])) is None and win.local_path(File(demo.FILES[""][0])) == "/home/you/iCloud Drive/Family"
+    service.push(sync_path="Work", selection=None, local_path="/home/you/Work")
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]

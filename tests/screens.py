@@ -3,11 +3,20 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview about".split()
 
 THEMED = ("dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
 STUCK = dict(BUSY, progress=dict(BUSY["progress"], speed=0, still=180))
+
+def walk_all(w):
+    yield w
+    c = w.get_first_child()
+    while c:
+        yield from walk_all(c); c = c.get_next_sibling()
+    if hasattr(w, "get_dialogs"):
+        for d in w.get_dialogs() if callable(getattr(w, "get_dialogs", None)) else []:
+            yield from walk_all(d)
 
 def child(name, out):
     import gi
@@ -47,6 +56,15 @@ def child(name, out):
             yield
             (Properties(File(demo.FILES[""][3]), None, service) if name == "properties" else MoveTo(File(demo.FILES[""][3]), service, print)).present(win)
             yield
+        if name in ("choose", "choose_preview"):
+            win.show_screen("setup"); yield
+            page = next(w for w in walk_all(win) if type(w).__name__ == "Setup")
+            page.picker.toggle("Family"); page.picker.toggle(page.picker.top.get_item(0).path)
+            work = next(i for i in range(page.picker.tree.get_n_items()) if page.picker.tree.get_item(i).get_item().path == "Work")
+            page.picker.tree.get_item(work).set_expanded(True); yield
+            page.picker.toggle("Work/Clients"); yield
+            if name == "choose_preview":
+                page._preview(); yield; yield
         if name == "openwith":
             from icloud_sync.ui.openwith import OpenWith
             yield

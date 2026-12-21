@@ -29,7 +29,7 @@ FILES = {"": [item("Family", hours=50), item("Pages", hours=300), item("Work", s
 class DemoService:
     def __init__(self, **status):
         self.state = {"state": "idle", "message": "", "days_left": 23, "last_sync": (NOW - timedelta(minutes=2)).isoformat(),
-                      "conflicts": 1, "skipped": ["Slides.key"], "sync_path": "Work", "local_path": "/home/you/Work", "can_delete": True, "recovered": "", "progress": None, "next_try": None, **status}
+                      "conflicts": 1, "skipped": ["Slides.key"], "sync_path": "Work", "local_path": "/home/you/Work", "selection": None, "can_delete": True, "recovered": "", "progress": None, "next_try": None, **status}
         self.fail, self.stale, self.listener, self.calls = None, False, None, []
 
     def on_changed(self, callback): self.listener = callback
@@ -80,10 +80,12 @@ class DemoService:
     def do_pause(self): self.push(state="paused")
     def do_resume(self): self.push(state="idle")
     def do_decide(self, _): self.push(state="idle", message="")
-    def do_preview_sync(self, path, local):
+    def do_preview_sync(self, path, local, selection=None):
         return {"empty": False, "upload": ["a"], "download": ["b"] * 1240, "differ": ["Plan.docx", "Budget.xlsx"],
-                "download_bytes": 5_400_000_000, "free_bytes": 212_000_000_000, "fits": True}
-    def do_setup_sync(self, path, local): self.push(state="syncing", sync_path=path, local_path=local)
+                "download_bytes": 5_400_000_000, "free_bytes": 212_000_000_000, "fits": True,
+                "free": {"files": 310, "bytes": 2_100_000_000, "kept": 1} if selection else None}
+    def do_setup_sync(self, path, local, selection=None, free=False):
+        self.push(state="syncing", sync_path=path, local_path=local, selection=selection)
     def do_begin_sign_in(self, *a): return {"kind": "code", "message": "Enter the code shown on your Apple device.", "choices": []}
     def do_answer(self, text):
         if text == "sms": return {"kind": "choose_phone", "message": "Choose a phone number for the code.",

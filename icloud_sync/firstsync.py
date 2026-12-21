@@ -28,10 +28,10 @@ def conflict_name(path, machine, taken):
             return name
         n += 1
 
-def listing(rc, fs):
-    """{path: (size, modified)} of every file."""
-    raw = rc.call("operations/list", {"fs": str(fs), "remote": "",
-                                      "opt": {"recurse": True, "filesOnly": True}}, timeout=3600)
+def listing(rc, fs, rules=None):
+    """{path: (size, modified)} of every file, or of those the filter rules let through."""
+    raw = rc.call("operations/list", {"fs": str(fs), "remote": "", "opt": {"recurse": True, "filesOnly": True},
+                                      **({"_filter": {"FilterRule": rules}} if rules else {})}, timeout=3600)
     return {r["Path"]: (r["Size"], datetime.fromisoformat(r["ModTime"]).timestamp())
             for r in raw.get("list") or []}
 
@@ -39,8 +39,8 @@ def is_empty(folder):
     """No files at all, so everything can simply be downloaded and there is nothing to compare."""
     return not any(files for _, _, files in os.walk(folder))
 
-def preview(rc, local, remote):
-    here, there = listing(rc, local), listing(rc, remote)
+def preview(rc, local, remote, rules=None):
+    here, there = listing(rc, local, rules), listing(rc, remote, rules)
     by_key = {_key(p): p for p in there}
     only_local, differ, matched = [], [], set()
     for path, (size, modified) in here.items():

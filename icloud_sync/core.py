@@ -6,9 +6,10 @@ from pathlib import Path
 from .auth import SignIn
 from .drive import Drive, Item, clean, split
 from .errors import ErrorKind, RcloneError
-from .firstsync import is_empty, preview
+from .firstsync import is_empty, listing, preview
+from . import selection as sel
 from .reminders import days_left, due, expired_key
-from .sync import Scheduler, Syncer
+from .sync import PARTIAL, Scheduler, Syncer
 
 REMOTE = "icloud"
 SIGN_IN_LIMIT = 15 * 60
@@ -55,7 +56,7 @@ class Core:
         if self.settings["sync_path"] is None:
             return None
         return Syncer(self.rc, self.settings["local_path"], self.drive._fs(self.settings["sync_path"]),
-                      self.machine, self.data / "recovered", self.data / "sync")
+                      self.machine, self.data / "recovered", self.data / "sync", sel.rules(self.settings["selection"]))
 
     def status(self):
         signed_in = self.settings["signed_in"]
@@ -83,7 +84,8 @@ class Core:
                 "last_sync": self.settings["last_sync"], "conflicts": self._conflict_count(), "can_delete": self._can_delete,
                 "recovered": str(self.data / "recovered"),
                 "skipped": self._skipped, "progress": self._progress, "next_try": self._next_try(), "resumed": self._syncing and self._resumed,
-                "sync_path": self.settings["sync_path"], "local_path": self.settings["local_path"]}
+                "sync_path": self.settings["sync_path"], "local_path": self.settings["local_path"],
+                "selection": self.settings["selection"]}
 
     @property
     def syncing(self):
@@ -97,16 +99,24 @@ class Core:
 
     # --- browsing. Paths are iCloud paths; those in the synced folder use the local files.
 
-    def _local(self, path):
+    def _local(self, path, is_dir=None):
+        """Where an item is on this computer, if it's kept here. is_dir None: a folder if one is there."""
         root = self.settings["sync_path"]
-        if root is not None and _inside(path, root):
-            return Path(self.settings["local_path"]) / path[len(root):].lstrip("/")
-        return None
+        if root is None or not _inside(path, root):
+            return None
+        place = Path(self.settings["local_path"]) / path[len(root):].lstrip("/")
+        chosen = self.settings["selection"]
+        if chosen is not None and not sel.covers(chosen, path, place.is_dir() if is_dir is None else is_dir):
+            return None
+        return place
 
     def _protect(self, path):
-        root = self.settings["sync_path"]
+        root, chosen = self.settings["sync_path"], self.settings["selection"]
         if not path or (root is not None and _inside(root, path)):
             raise ValueError("This folder is being synced, so it can't be moved, renamed or deleted here.")
+        if chosen is not None and (path in chosen["folders"] or sel.partly(chosen, path)):
+            raise ValueError("This folder is kept on this computer, so it can't be moved, renamed or deleted here. "
+                             "Untick it first in Change synced files.")
 
     def _local_item(self, folder, entry):
         info = entry.stat(follow_symlinks=False)
@@ -124,18 +134,34 @@ class Core:
     def _cloud_item(self, item):
         return {"path": item.path, "name": item.name, "is_dir": item.is_dir, "size": item.size,
                 "modified": item.modified.isoformat(),
-                "status": "synced" if self._local(item.path) else "cloud"}
+                "status": "synced" if self._local(item.path, item.is_dir)
+                          or (item.is_dir and sel.partly(self.settings["selection"], item.path)) else "cloud"}
 
     def list(self, path=""):
         path = clean(path)
-        local = self._local(path)
+        local = self._local(path, True)
         if local:
             with os.scandir(local) as entries:
                 items = [self._local_item(path, e) for e in entries]
             items.sort(key=lambda i: (not i["is_dir"], i["name"].casefold(), i["name"]))
             return {"items": items, "stale": False}
-        listing = self.drive.list(path)
-        return {"items": [self._cloud_item(i) for i in listing.items], "stale": listing.stale}
+        found = self.drive.list(path)
+        items = [self._cloud_item(i) for i in found.items]
+        chosen = self.settings["selection"]
+        here = Path(self.settings["local_path"] or "/nonexistent") / path
+        if chosen is not None and sel.partly(chosen, path) and here.is_dir():
+            # What's kept here comes from this computer, so new files and their sync status show up.
+            by_name = {i["name"]: n for n, i in enumerate(items)}
+            with os.scandir(here) as entries:
+                for e in entries:
+                    if sel.covers(chosen, f"{path}/{e.name}".lstrip("/"), e.is_dir(follow_symlinks=False)):
+                        mine = self._local_item(path, e)
+                        if e.name in by_name:
+                            items[by_name[e.name]] = mine
+                        else:
+                            items.append(mine)
+            items.sort(key=lambda i: (not i["is_dir"], i["name"].casefold(), i["name"]))
+        return {"items": items, "stale": found.stale}
 
     def peek(self, path=""):
         """The last known contents of an iCloud folder, without waiting for iCloud."""
@@ -205,7 +231,7 @@ class Core:
 
     def mkdir(self, path):
         path = clean(path)
-        local = self._local(path)
+        local = self._local(path, True)
         if local:
             local.mkdir()
             self.scheduler.changed()
@@ -214,7 +240,7 @@ class Core:
 
     def upload(self, src, folder):
         src, folder = Path(src), clean(folder)
-        local = self._local(folder)
+        local = self._local(folder, True)
         if not local:
             return self.drive.upload(src, folder)
         _free(local / src.name)
@@ -241,7 +267,11 @@ class Core:
             return
         if _inside(dst, src):
             raise ValueError("A folder can't be moved into itself.")
-        here, there = self._local(src), self._local(dst)
+        here = self._local(src)
+        is_dir = here.is_dir() if here else None
+        if here is None and self.settings["selection"] is not None:
+            is_dir = self.drive._stat(src).is_dir
+        there = self._local(dst, is_dir)
         if not here and not there:
             return self.drive.move(src, dst)
         if there and not (here and there.exists() and here.samefile(there)):
@@ -260,7 +290,7 @@ class Core:
     def trash(self, path, is_dir):
         path = clean(path)
         self._protect(path)
-        local = self._local(path)
+        local = self._local(path, is_dir)
         if not local:
             return self.drive.trash(path, is_dir)
         from gi.repository import Gio
@@ -279,19 +309,63 @@ class Core:
             raise ValueError("That's a file, not a folder.")
         return path, local
 
-    def preview_sync(self, path, local):
+    def _chosen(self, path, selection):
+        chosen = sel.tidy(selection)
+        if chosen is not None and path:
+            raise ValueError("Choosing folders works for all of iCloud Drive, not inside one folder.")
+        if chosen is not None and not chosen["folders"] and not chosen["files"] and not chosen["loose"]:
+            raise ValueError("Choose at least one folder.")
+        return chosen
+
+    def preview_sync(self, path, local, selection=None):
+        """What setting up would do. selection: only these folders (see selection.py), None for everything."""
         path, local = self._check_folders(path, local)
+        chosen = self._chosen(path, selection)
         if path:
             self.drive._stat(path)
+        free = self._freeable(local, chosen)[1] if chosen is not None and local.is_dir() else None
         if is_empty(local):     # os.walk of a missing folder is empty too
             self._too_big = None
-            return {"empty": True, "fits": True, "free_bytes": self._free_bytes(local)}
-        p = preview(self.rc, local if local.exists() else self._empty(), self.drive._fs(path))
-        free = self._free_bytes(local)
-        fits = p.download_bytes + SPARE_BYTES < free
+            return {"empty": True, "fits": True, "free_bytes": self._free_bytes(local), "free": free}
+        if chosen is not None and not any(sel.covers(chosen, str(Path(f, n).relative_to(local)), False)
+                                          for f, _, names in os.walk(local) for n in names):
+            local_side = self._empty()      # nothing chosen is here yet, so there's nothing to compare
+        else:
+            local_side = local if local.exists() else self._empty()
+        p = preview(self.rc, local_side, self.drive._fs(path), sel.rules(chosen))
+        room = self._free_bytes(local)
+        fits = p.download_bytes + SPARE_BYTES < room
         self._too_big = None if fits else (path, str(local))
         return {"empty": False, "upload": p.only_local, "download": p.only_remote, "differ": p.differ,
-                "download_bytes": p.download_bytes, "free_bytes": free, "fits": fits}
+                "download_bytes": p.download_bytes, "free_bytes": room, "fits": fits, "free": free}
+
+    def _freeable(self, local, chosen):
+        """Files here that won't be kept any more and are safely in iCloud: same size and time.
+        ([paths], {"files": n, "bytes": size, "kept": files that aren't in iCloud like this})"""
+        left = [str(Path(f, n).relative_to(local)) for f, _, names in os.walk(local) for n in names]
+        left = [p for p in left if not sel.covers(chosen, p, False) and not p.endswith(PARTIAL)]
+        if not left:
+            return [], {"files": 0, "bytes": 0, "kept": 0}
+        tops = sorted({p.split("/")[0] for p in left if "/" in p})
+        rules = [*(["+ /*"] if any("/" not in p for p in left) else []),
+                 *[f"+ /{sel._literal(t)}/**" for t in tops], "- **"]
+        there, here = listing(self.rc, self.drive._fs(""), rules), listing(self.rc, local, rules)
+        safe = [p for p in left if p in there and p in here and there[p][0] == here[p][0]
+                and abs(there[p][1] - here[p][1]) <= 1]
+        return safe, {"files": len(safe), "bytes": sum(here[p][0] for p in safe), "kept": len(left) - len(safe)}
+
+    def _free_space(self, local, chosen):
+        """Remove local copies of what's no longer kept, checking again that each is in iCloud."""
+        safe, _ = self._freeable(local, chosen)
+        for p in safe:
+            (local / p).unlink(missing_ok=True)
+        for folder, _, _ in sorted(os.walk(local), key=lambda w: -len(w[0])):
+            inner = str(Path(folder).relative_to(local))
+            if inner != "." and not sel.covers(chosen, inner, True) and not sel.partly(chosen, inner):
+                try:
+                    Path(folder).rmdir()        # only if empty
+                except OSError:
+                    pass
 
     _too_big = None
 
@@ -354,17 +428,22 @@ class Core:
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
-    def setup_sync(self, path, local):
+    def setup_sync(self, path, local, selection=None, free=False):
+        """free: also remove local copies of what's no longer kept, when they're safely in iCloud."""
         path, local = self._check_folders(path, local)
+        chosen = self._chosen(path, selection)
         if self._too_big == (path, str(local)):
             raise ValueError("There isn't enough free space on this computer for these files.")
         with self._between_syncs():
             local.mkdir(parents=True, exist_ok=True)
+            if free and chosen is not None:
+                self._free_space(local, chosen)
             # Old records go first: with them, files missing from this folder would count as deletions.
             Syncer(self.rc, local, "", self.machine, self.data / "recovered", self.data / "sync").forget_records()
             (self.data / "sync" / "skipped.json").unlink(missing_ok=True)
             (self.data / "sync" / "running.json").unlink(missing_ok=True)
-            self.settings.update(sync_path=path, local_path=str(local), last_sync=None, pending="combine", paused=False)
+            self.settings.update(sync_path=path, local_path=str(local), selection=chosen, last_sync=None,
+                                 pending="combine", paused=False)
             self.scheduler.resume()
             self._skipped, self._problem, self._pending, self._retry_at = [], None, "combine", 0
         self.changed()
@@ -374,7 +453,7 @@ class Core:
         with self._between_syncs():
             if self.syncer:
                 self.syncer.forget_records()
-            self.settings.update(sync_path=None, local_path=None, last_sync=None, pending=None)
+            self.settings.update(sync_path=None, local_path=None, selection=None, last_sync=None, pending=None)
             self._problem = self._pending = None
         self.changed()
 
