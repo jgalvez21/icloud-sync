@@ -1,0 +1,18 @@
+[Icon Theme]
+Name=Hicolor
+Comment=Needed by the top bar, which looks for icons only in this folder
+Directories=scalable/actions,scalable/apps
+
+[scalable/actions]
+Size=16
+MinSize=8
+MaxSize=512
+Context=Actions
+Type=Scalable
+
+[scalable/apps]
+Size=128
+MinSize=8
+MaxSize=512
+Context=Applications
+Type=Scalable

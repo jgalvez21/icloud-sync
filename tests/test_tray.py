@@ -1,5 +1,6 @@
 """The top-bar icon, on the real session bus but never registered with the real top bar."""
-import os, time, unittest
+import glob, os, shutil, subprocess, time, unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from gi.repository import Gio, GLib
 from icloud_sync.tray import MENU, MENU_PATH, ITEM, ITEM_PATH, Tray
@@ -56,6 +57,13 @@ class TrayTest(unittest.TestCase):
         self.tray.update({**STATUS, "state": "syncing", "progress": {**p, "still": 180}}); self.assertEqual(self.labels()[1], "Stuck: nothing has moved for 3 min"); self.assertEqual(self.click("Restart syncing")[0], "restart_sync")
         self.tray.update({**STATUS, "next_try": time.time() + 660}); self.assertEqual(self.labels()[1], "Next check in about 11 min")
         for n in range(9): self.assertTrue(os.path.exists(self.prop("IconThemePath") + f"/hicolor/scalable/actions/ics-progress-{n}-symbolic.svg"))
+
+    def test_top_bar_finds_the_icons(self):
+        mutter = sorted(glob.glob("/usr/lib/*/mutter-*"))
+        if not mutter or not shutil.which("gjs"): self.skipTest("needs GNOME Shell")
+        where = f"/usr/lib/gnome-shell:{mutter[-1]}"; names = [f"ics-{n}-symbolic" for n in ("cloud", "syncing", "waiting", "problem", *(f"progress-{i}" for i in range(9)))]
+        out = subprocess.run(["gjs", "-m", str(Path(__file__).with_name("st_icons.js")), self.prop("IconThemePath"), *names], env={**os.environ, "GI_TYPELIB_PATH": where, "LD_LIBRARY_PATH": where}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.stdout.count(".svg"), len(names), out.stdout + out.stderr)
 
     def test_group_calls(self):
         ids = [n for n, _ in self.menu()]

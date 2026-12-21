@@ -26,6 +26,12 @@ class SyncResult:
 
 _BAD_FILE = re.compile(r"ERROR : (?!Bisync )(.+?): (?:Failed to copy|corrupted on transfer|error reading source|failed to open source)", re.I)
 
+_PART_NAME = re.compile(rf"\.[0-9a-f]{{8}}{re.escape(PARTIAL)}$")
+
+def _bad_files(log):
+    """The files rclone couldn't copy. A bad download is reported under its temporary name."""
+    return {_PART_NAME.sub("", name) for name in _BAD_FILE.findall(log)}
+
 _OUT_OF_SYNC = re.compile(r"not (?:found|equal) in .* - (.+)$", re.M)
 
 def _literal(path):
@@ -127,7 +133,8 @@ class Syncer:
 
     def _skips(self):
         try:
-            return json.loads(self._skip_file.read_text())
+            saved = json.loads(self._skip_file.read_text())
+            return {p: s for p, s in saved.items() if not p.endswith(PARTIAL)}     # older versions saved those
         except (OSError, ValueError):
             return {}
 
@@ -276,7 +283,7 @@ class Syncer:
                             raise RcloneError(ErrorKind.MASS_DELETE, "too many deletes") from None
                         force = True
                         continue
-                    bad = set(_BAD_FILE.findall(e.raw)) - set(skipped)
+                    bad = _bad_files(e.raw) - set(skipped)
                     if not bad or e.kind in (ErrorKind.OFFLINE, ErrorKind.AUTH, ErrorKind.MASS_DELETE):
                         raise
                     old = self._put_back(backup, bad)
@@ -523,11 +530,15 @@ class Scheduler:
         with self._lock:
             self.paused, self._now = False, True
 
+    def _gap(self):
+        """Half an hour at most, or one unusually slow sync would put the next off for hours."""
+        return max(self.interval, min(1800, 15 * self._took))
+
     def seconds_until_next(self):
         """Until the regular check, or None if that isn't known."""
         if self.paused or self._ended is None:
             return None
-        return max(0, max(self.interval, 15 * self._took) - (self._clock() - self._ended))
+        return max(0, self._gap() - (self._clock() - self._ended))
 
     def _due(self, now):
         """Every sync lists all of iCloud Drive, a request per folder. The gaps grow with the time that takes,
@@ -535,11 +546,11 @@ class Scheduler:
         if self._now:
             return True
         rested = now - self._ended
-        if rested >= max(self.interval, 15 * self._took):
+        if rested >= self._gap():
             return True
         settled = self._first_change is not None and (
             now - self._last_change >= self.settle or now - self._first_change >= self.longest_wait)
-        return settled and rested >= 2 * self._took
+        return settled and rested >= min(300, 2 * self._took)
 
     def tick(self):
         with self._lock:

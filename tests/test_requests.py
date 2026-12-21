@@ -81,6 +81,13 @@ class RequestsTest(RcloneCase):
         s = self.core.status(); self.assertEqual((s["state"], len(list(self.local.iterdir())), s["skipped"]), ("idle", 50, [])); self.core.scheduler.sync_now(); self.core.tick()
         self.assertAlmostEqual(self.core.status()["next_try"] - time.time(), 300, delta=5)
 
+    def test_one_slow_sync_does_not_delay_the_next_for_hours(self):
+        now, runs = [0.0], []
+        def run(): runs.append(now[0]); now[0] += 400
+        s = Scheduler(run, clock=lambda: now[0]); s.tick(); self.assertEqual(s.seconds_until_next(), 1800)
+        now[0] += 1799; self.assertFalse(s.tick()); now[0] += 1; self.assertTrue(s.tick())
+        s.changed(); now[0] += 299; self.assertFalse(s.tick()); now[0] += 1; self.assertTrue(s.tick())
+
     def test_stops_before_the_disk_is_full(self):
         for i in range(40): (self.cloud / f"g{i}").write_bytes(os.urandom(400_000))
         self.core.setup_sync("", str(self.local)); self.rc.start(); self.rc._post("core/bwlimit", {"rate": "6M"}, 5); self.addCleanup(lambda: self.rc._post("core/bwlimit", {"rate": "off"}, 5))
