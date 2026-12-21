@@ -105,7 +105,11 @@ def checks(win):
     service.push(progress=dict(p, still=150)); assert sync.button.get_label() == "Restart" and sync.face.get_visible_child_name() == "waiting" and win.synced.get_label().startswith("Stuck")
     service.push(state="offline", progress=None, next_try=time.time() + 240); assert sync.now.get_label() == "Trying again in about 4 min" and sync.button.get_label() == "Try now"; sync.button.emit("clicked"); assert service.calls[-1][0] == "sync_now"
     service.push(state="paused"); assert sync.button.get_label() == "Resume"
-    assert not win.rows["iCloud Drive"].sync.get_visible(); service.push(state="idle", progress=None); assert not sync.get_visible() and not win.sync_bar.get_visible()
+    assert not win.rows["iCloud Drive"].sync.get_visible(); service.push(state="idle", progress=None, next_try=time.time() + 600)
+    # all done: still there, so you can check it's up to date and sync on demand
+    assert sync.get_visible() and not win.sync_bar.get_visible() and sync.title.get_label() == "Up to date" and sync.face.get_visible_child_name() == "waiting" and sync.sign.get_icon_name() == "ics-synced-symbolic"
+    assert sync.detail.get_label().startswith(("Synced just now", "Last synced")) and sync.now.get_label() == "Next check in about 10 min" and sync.button.get_label() == "Sync now"
+    sync.button.emit("clicked"); assert service.calls[-1][0] == "sync_now" and not win.rows["iCloud Drive"].sync.get_visible()
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]

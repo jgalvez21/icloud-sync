@@ -3,7 +3,7 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate about".split()
 
 THEMED = ("dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
@@ -18,7 +18,8 @@ def child(name, out):
     signed_out = dict(state="signed_out", sync_path=None)
     status = {"signin": signed_out, "code": signed_out, "phones": signed_out, "ended": dict(state="auth", days_left=0),
               "offline": dict(state="offline"), "mass_delete": dict(state="mass_delete"),
-              "dark": dict(days_left=5, **BUSY), "syncing": BUSY, "stuck": STUCK}.get(name, {})
+              "dark": dict(days_left=5, **BUSY), "syncing": BUSY, "stuck": STUCK,
+              "uptodate": dict(state="idle", sync_path="", skipped=["Song.band"], next_try=time.time() + 600)}.get(name, {})
     if name == "many":
         demo.FILES[""] = [demo.item(f"A rather long file name number {i} é 🎉.txt", i * 999) for i in range(1000)]
     service = demo.DemoService(**status)
@@ -51,7 +52,7 @@ def child(name, out):
             from icloud_sync.ui.about import About
             About("your-name").present(win)
         if name == "empty": win.go("folder", "Family")
-        if name in ("syncing", "dark", "stuck"): win.rows["iCloud Drive"].sync.popup()
+        if name in ("syncing", "dark", "stuck", "uptodate"): win.rows["iCloud Drive"].sync.popup()
         yield
 
     def activate(_app):
@@ -80,7 +81,7 @@ def child(name, out):
             if not snap_node(snap):
                 return True     # between frames; try again
             win.get_renderer().render_texture(node[0], Graphene.Rect().init(0, 0, w, h)).save_to_png(str(out / f"{name}.png"))
-            if name in ("syncing", "dark", "stuck"):
+            if name in ("syncing", "dark", "stuck", "uptodate"):
                 pop = win.rows["iCloud Drive"].sync.get_popover(); snap = Gtk.Snapshot(); w, h = pop.get_width(), pop.get_height()
                 Gtk.WidgetPaintable.new(pop).snapshot(snap, w, h); node[0] = snap.to_node()
                 if node[0]: pop.get_native().get_renderer().render_texture(node[0], Graphene.Rect().init(0, 0, w, h)).save_to_png(str(out / f"{name}-panel.png"))

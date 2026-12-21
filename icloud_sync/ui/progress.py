@@ -1,7 +1,7 @@
 """Finder-style sync progress: a small pie that fills up, with the details one click away."""
 import math
 from gi.repository import Adw, Graphene, Gsk, Gtk
-from ..reminders import activity, fraction, headline
+from ..reminders import activity, ago, fraction, headline, next_check
 
 
 class Pie(Gtk.Widget):
@@ -35,7 +35,7 @@ class Pie(Gtk.Widget):
 
 
 class SyncButton(Gtk.MenuButton):
-    """In the sidebar while syncing or waiting. Click it for speed, time left and what's going on."""
+    """In the sidebar. Click it for speed, time left and what's going on, or to see it's all up to date."""
 
     def __init__(self, act):
         """act(name) calls the service."""
@@ -62,13 +62,20 @@ class SyncButton(Gtk.MenuButton):
         self.set_popover(Gtk.Popover(child=self.panel, position=Gtk.PositionType.RIGHT))
 
     def update(self, status):
-        now, button, self.action = activity(status)
+        """status None hides it (another place in the sidebar shows the sync)."""
+        now, button, self.action = activity(status) if status else ("", None, None)
+        title, detail = headline(status) if button else ("", "")
+        if status and not button and status["state"] == "idle":
+            title, detail, now = "Up to date", ago(status["last_sync"]), next_check(status)
+            button, self.action = "Sync now", "sync_now"
+            if status.get("skipped"):
+                n = len(status["skipped"])
+                detail += f". {n} file{'' if n == 1 else 's'} can't sync"
         self.set_visible(bool(button))
         if not button:
             self.popdown()
             return
         done, stuck = fraction(status), self.action == "restart_sync"
-        title, detail = headline(status)
         for label, text in ((self.title, title), (self.detail, detail), (self.now, now)):
             label.set_label(text)
         self.detail.set_visible(bool(detail))
@@ -78,6 +85,6 @@ class SyncButton(Gtk.MenuButton):
         self.bar.set_fraction(done or 0)
         self.pie.set_fraction(done or 0)
         wrong = stuck or status["state"] == "error"
-        self.sign.set_from_icon_name(f"ics-{'problem' if wrong else 'waiting'}-symbolic")
+        self.sign.set_from_icon_name(f"ics-{'problem' if wrong else 'synced' if status['state'] == 'idle' else 'waiting'}-symbolic")
         self.now.set_css_classes(["small", "numbers", *(["status-problem"] if wrong else [])])
         self.face.set_visible_child_name("waiting" if stuck or not syncing else "checking" if done is None else "copying")

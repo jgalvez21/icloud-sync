@@ -289,9 +289,8 @@ class Window(Adw.ApplicationWindow):
             self.banner.set_button_label(button)
         self.banner.set_revealed(bool(said))
         self.rows["Conflicts"].badge.set_label(str(s["conflicts"] or ""))
-        idle = {**s, "state": "idle"}
-        self.rows["iCloud Drive"].sync.update(s if s["sync_path"] == "" else idle)
-        self.rows["Synced files"].sync.update(s if s["sync_path"] else idle)
+        self.rows["iCloud Drive"].sync.update(None if s["sync_path"] else s)
+        self.rows["Synced files"].sync.update(s if s["sync_path"] else None)
         self.rows["Synced files"].set_visible(bool(s["sync_path"]))
         self._show_footer()
 
