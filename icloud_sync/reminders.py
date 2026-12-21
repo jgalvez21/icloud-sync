@@ -38,7 +38,7 @@ def progress_text(status):
     """(headline, details) for a running sync."""
     p = status.get("progress")
     if fraction(status) is None:
-        return "Checking iCloud", f"{p['listed']:,} items so far" if p and p["listed"] else ""
+        return "Picking up where it left off" if status.get("resumed") else "Checking iCloud", f"{p['listed']:,} items so far" if p and p["listed"] else ""
     detail, left = f"{_size(p['bytes_done'])} of {_size(p['bytes'])}", p["seconds_left"]
     if left and left > 60:
         detail += f", about {round(left / 60)} min left" if left < 5400 else f", about {round(left / 3600)} hours left"
@@ -59,7 +59,7 @@ def activity(status):
         if p.get("still", 0) >= STUCK_SECONDS:
             return f"Stuck: nothing has moved for {p['still'] // 60} min", "Restart", "restart_sync"
         if fraction(status) is None:
-            return "Looking for changes", "Pause", "pause"
+            return "Finding what's left to do" if status.get("resumed") else "Looking for changes", "Pause", "pause"
         if p.get("speed"):
             return f"{p['speed'] / 1e6:.1f} MB/s", "Pause", "pause"
         return "Waiting for iCloud to respond", "Pause", "pause"

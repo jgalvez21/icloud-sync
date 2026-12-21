@@ -79,7 +79,7 @@ class Core:
                 "days_left": days_left(datetime.fromisoformat(signed_in), _now()) if signed_in else None,
                 "last_sync": self.settings["last_sync"], "conflicts": self._conflict_count(), "can_delete": self._can_delete,
                 "recovered": str(self.data / "recovered"),
-                "skipped": self._skipped, "progress": self._progress, "next_try": self._next_try(),
+                "skipped": self._skipped, "progress": self._progress, "next_try": self._next_try(), "resumed": self._syncing and self._resumed,
                 "sync_path": self.settings["sync_path"], "local_path": self.settings["local_path"]}
 
     @property
@@ -353,6 +353,7 @@ class Core:
             # Old records go first: with them, files missing from this folder would count as deletions.
             Syncer(self.rc, local, "", self.machine, self.data / "recovered", self.data / "sync").forget_records()
             (self.data / "sync" / "skipped.json").unlink(missing_ok=True)
+            (self.data / "sync" / "running.json").unlink(missing_ok=True)
             self.settings.update(sync_path=path, local_path=str(local), last_sync=None, pending="combine", paused=False)
             self.scheduler.resume()
             self._skipped, self._problem, self._pending, self._retry_at = [], None, "combine", 0
@@ -417,7 +418,7 @@ class Core:
         self.changed()
 
     def _sync(self, how=None):
-        self._syncing = True
+        self._resumed, self._syncing = self.syncer.was_cut_off(), True
         self.rc.allow_sync()
         self.changed()
         try:
@@ -475,7 +476,7 @@ class Core:
             self._retry_at = time.monotonic() + min(900, 30 * 2 ** min(self._failures, 5))
             self._failures += 1
 
-    _retry_at = 0
+    _retry_at, _resumed = 0, False
 
     # --- sign-in
 

@@ -1,14 +1,19 @@
 """Keep one local folder and one iCloud folder the same."""
-import json, os, re, shutil, threading, time, unicodedata, uuid
-from dataclasses import dataclass, field
+import json, os, re, shutil, stat, threading, time, unicodedata, uuid
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from .errors import ErrorKind, RcloneError
-from .firstsync import conflict_name, is_empty, prepare, preview
+from .firstsync import conflict_name, is_empty, listing, prepare, preview
+from .safely import flush, save
 
 RECOVERY_DAYS = 30
 RETRY_SKIPPED = 3600
 PARTIAL = ".icsync-part"     # the ending of a file that is still downloading
+
+def boot_id():
+    """Different each time the computer starts."""
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 @dataclass(frozen=True)
 class SyncResult:
@@ -40,6 +45,7 @@ class Syncer:
         self.machine, self.recovery, self.state_dir = machine, Path(recovery), Path(state_dir)
         self._marker, self._work = self.state_dir / "folder.json", self.state_dir / "bisync"
         self._skip_file, self._good = self.state_dir / "skipped.json", self.state_dir / "good"
+        self._running = self.state_dir / "running.json"     # there from the start of a sync until one succeeds
 
     # --- the folder itself
 
@@ -61,8 +67,61 @@ class Syncer:
     def _mark_folder(self):
         self.state_dir.mkdir(parents=True, exist_ok=True)
         old = self._state() or {}
-        self._marker.write_text(json.dumps({"path": str(self.local), "inode": self.local.stat().st_ino,
-                                            "id": old.get("id") or uuid.uuid4().hex[:8]}))
+        save(self._marker, json.dumps({"path": str(self.local), "inode": self.local.stat().st_ino,
+                                       "id": old.get("id") or uuid.uuid4().hex[:8]}))
+
+    # --- carrying on after being cut off
+
+    def was_cut_off(self):
+        return self._running.exists()
+
+    def _power_was_lost(self):
+        """The computer has restarted since a sync that never finished."""
+        try:
+            return json.loads(self._running.read_text())["boot"] != boot_id()
+        except FileNotFoundError:
+            return False
+        except (ValueError, KeyError, TypeError):
+            return True
+
+    def _begin(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        save(self._running, json.dumps({"boot": boot_id()}))
+
+    def _repair(self, there):
+        """A power cut can leave a finished download with its right date but part of its data missing. Fetch
+        those again, or they'd look like edits. Only a file that matches the beginning of iCloud's version counts
+        as damaged; anything else is somebody's work and is left alone. there: iCloud's files."""
+        names, repaired = {_key(p): p for p in there}, []
+        for folder, _, files in os.walk(self.local):
+            for name in files:
+                file = Path(folder, name)
+                path = file.relative_to(self.local).as_posix()
+                info, remote = os.lstat(file), names.get(_key(path))
+                if remote is None or not stat.S_ISREG(info.st_mode):
+                    continue
+                size, modified = there[remote]
+                if info.st_size < size and abs(info.st_mtime - modified) <= 1:
+                    whole = Path(folder, f"{uuid.uuid4().hex}{PARTIAL}")
+                    try:
+                        self.rc.call("operations/copyfile", {
+                            "srcFs": self.remote, "srcRemote": remote, "dstFs": str(self.local),
+                            "dstRemote": whole.relative_to(self.local).as_posix(),
+                            "_config": {"PartialSuffix": PARTIAL}}, timeout=3600)
+                        if self._begins_with(whole, file):
+                            whole.replace(file)
+                            repaired.append(path)
+                    finally:
+                        whole.unlink(missing_ok=True)
+        return repaired
+
+    @staticmethod
+    def _begins_with(whole, start):
+        with open(whole, "rb") as a, open(start, "rb") as b:
+            while piece := b.read(1 << 20):
+                if a.read(len(piece)) != piece:
+                    return False
+        return True
 
     # --- files that can't be copied
 
@@ -73,9 +132,7 @@ class Syncer:
             return {}
 
     def _save_skips(self, skips):
-        part = self._skip_file.with_suffix(".part")
-        part.write_text(json.dumps(skips))
-        part.replace(self._skip_file)
+        save(self._skip_file, json.dumps(skips))
 
     def skipped(self):
         """Files iCloud or the disk wouldn't hand over. They're left alone on both sides."""
@@ -131,31 +188,42 @@ class Syncer:
 
     def forget_records(self):
         """After this, nothing can be taken for a deletion until both sides have been combined again."""
-        shutil.rmtree(self._good, ignore_errors=True)
-        shutil.rmtree(self._work, ignore_errors=True)
+        for folder in (self.state_dir / "good.new", self._good, self._work):
+            shutil.rmtree(folder, ignore_errors=True)
 
     def _keep_record(self):
-        fresh = self.state_dir / "good.new"
-        shutil.rmtree(fresh, ignore_errors=True)
-        fresh.mkdir()
-        for listing in self._work.glob("*.lst"):
-            shutil.copy2(listing, fresh)
+        # The files must be safely on disk first. A record of files that a power cut then empties would
+        # make them look edited here, and the empty versions would replace the good ones in iCloud.
+        flush(self.local)
+        part, fresh = self.state_dir / "good.part", self.state_dir / "good.new"
+        for folder in (part, fresh):
+            shutil.rmtree(folder, ignore_errors=True)
+        part.mkdir()
+        for file in self._work.glob("*.lst"):
+            shutil.copy2(file, part)
+        flush(self.state_dir)
+        part.rename(fresh)      # from here on good.new is complete
         shutil.rmtree(self._good, ignore_errors=True)
         fresh.rename(self._good)
 
     def _restore_record(self):
         """A copy that fails midway makes rclone discard its record of the last good sync. Working from
         that record again is safe: whatever was already copied is simply found to be the same."""
+        fresh = self.state_dir / "good.new"
+        if fresh.exists():      # cut off while replacing the older record
+            shutil.rmtree(self._good, ignore_errors=True)
+            fresh.rename(self._good)
         good = list(self._good.glob("*.lst"))
         if len(good) == 2:
-            for listing in good:
-                shutil.copy2(listing, self._work)
+            self._work.mkdir(parents=True, exist_ok=True)
+            for file in good:
+                shutil.copy2(file, self._work)
 
     def _recorded(self):
         """{path: is it a folder} from the last good sync."""
         found = {}
-        for listing in self._good.glob("*.path1.lst"):
-            for line in listing.read_text(errors="replace").splitlines():
+        for record in self._good.glob("*.path1.lst"):
+            for line in record.read_text(errors="replace").splitlines():
                 match = re.match(r'^([-d]) .*? ("(?:[^"\\]|\\.)*")$', line)
                 if match:
                     try:
@@ -243,7 +311,11 @@ class Syncer:
         for _ in range(4):
             try:
                 if not is_empty(self.local):
-                    labelled += prepare(self.rc, self.local, self.remote, preview(self.rc, self.local, self.remote), self.machine)
+                    found = preview(self.rc, self.local, self.remote)
+                    repaired = set(self._repair(found.there)) if found.differ else set()
+                    found = replace(found, differ=[p for p in found.differ if p not in repaired])
+                    labelled += prepare(self.rc, self.local, self.remote, found, self.machine)
+                self._begin()
             except RcloneError as e:
                 return SyncResult(False, e.kind, labelled, detail=e.detail)
             result = self.resync()
@@ -265,7 +337,11 @@ class Syncer:
             return SyncResult(False, ErrorKind.OTHER, detail=problem)
         self._drop_partials()
         labelled = self._separate_twins()
+        self._restore_record()      # rclone's own copy may have been cut off halfway
         def sync():
+            if self._power_was_lost():
+                self._repair(listing(self.rc, self.remote))
+            self._begin()
             self._follow_case_renames()
             self._bisync(force=allow_mass_delete)
         return self._attempt(sync, labelled)
@@ -279,6 +355,7 @@ class Syncer:
                 self._bisync(max_delete=min(100, 51 + 100 * renamed // (self._count_files() or 1)))
         except RcloneError as e:
             return SyncResult(False, e.kind, conflicts, detail=e.detail)
+        self._running.unlink(missing_ok=True)
         self._clean_recovery()
         return SyncResult(True, conflicts=conflicts, skipped=self.skipped())
 

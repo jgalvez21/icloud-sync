@@ -28,7 +28,8 @@ def conflict_name(path, machine, taken):
             return name
         n += 1
 
-def _files(rc, fs):
+def listing(rc, fs):
+    """{path: (size, modified)} of every file."""
     raw = rc.call("operations/list", {"fs": str(fs), "remote": "",
                                       "opt": {"recurse": True, "filesOnly": True}}, timeout=3600)
     return {r["Path"]: (r["Size"], datetime.fromisoformat(r["ModTime"]).timestamp())
@@ -39,7 +40,7 @@ def is_empty(folder):
     return not any(files for _, _, files in os.walk(folder))
 
 def preview(rc, local, remote):
-    here, there = _files(rc, local), _files(rc, remote)
+    here, there = listing(rc, local), listing(rc, remote)
     by_key = {_key(p): p for p in there}
     only_local, differ, matched = [], [], set()
     for path, (size, modified) in here.items():

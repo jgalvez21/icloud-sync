@@ -36,7 +36,7 @@ Type=dbus
 BusName=io.github.icloudsync.Service
 ExecStart=/usr/lib/icloud-sync/icloud-sync-service
 Restart=on-failure
-RestartSec=30
+RestartSec=5
 TimeoutStopSec=40
 
 [Install]

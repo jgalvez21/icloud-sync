@@ -47,7 +47,9 @@ def scenario(lib, stage, how):
             quit_halfway(run(lib, top, "again"), how, lambda: 2 <= here("down*.bin") + len(list(cloud.glob("up*.bin"))) < 35)
             got = here("down*.bin") + len(list(cloud.glob("up*.bin")))
             (local / "top6").unlink(); del want["top6"]     # and something changed while it was off
+        had = {f: f.stat().st_ino for f in local.rglob("*.bin") if f.stat().st_size and f.relative_to(local).as_posix() in want and f.read_bytes() == want[f.relative_to(local).as_posix()]}
         finish(ROOT, top, kept)
+        again = [f.name for f, inode in had.items() if f.stat().st_ino != inode]; assert had and not again, f"downloaded again: {again}"
         for side in (local, cloud):
             have = tree(side)
             assert have == want, (stage, how, side.name, "extra", sorted(set(have) - set(want)), "missing", sorted(set(want) - set(have)), "different", [k for k in want if k in have and have[k] != want[k]])

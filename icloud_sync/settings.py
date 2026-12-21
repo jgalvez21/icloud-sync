@@ -1,6 +1,7 @@
 """Settings on disk, and the key that encrypts rclone's sign-in."""
 import json, secrets, threading
 from pathlib import Path
+from .safely import save
 
 class Settings:
     defaults = {"signed_in": None, "last_reminder": None, "sync_path": None, "local_path": None,
@@ -8,10 +9,18 @@ class Settings:
 
     def __init__(self, path):
         self.path, self._lock = Path(path), threading.Lock()
-        try:
-            self._data = {**self.defaults, **json.loads(self.path.read_text())}
-        except FileNotFoundError:
-            self._data = dict(self.defaults)
+        self._data = {**self.defaults, **self._read()}
+
+    def _read(self):
+        """The previous copy stands in if the file was damaged."""
+        for path in (self.path, self.path.with_suffix(".bak")):
+            try:
+                return json.loads(path.read_text())
+            except FileNotFoundError:
+                return {}
+            except ValueError:
+                pass
+        return {}
 
     def __getitem__(self, key):
         return self._data[key]
@@ -20,10 +29,9 @@ class Settings:
         with self._lock:
             self._data.update(changes)
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            part = self.path.with_suffix(".part")
-            part.write_text(json.dumps(self._data, indent=2))
-            part.chmod(0o600)
-            part.replace(self.path)
+            text = json.dumps(self._data, indent=2)
+            save(self.path, text)
+            save(self.path.with_suffix(".bak"), text)
 
 def config_key(create):
     """A random key kept in the login keyring, never in a file. None if it's locked or missing and create is False."""

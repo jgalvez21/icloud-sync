@@ -93,7 +93,7 @@ class Tray:
         _, _, button, action = STATES[state]
         entries = [(self._says(), None)]
         now, act_label, act = activity(self.status)
-        now = now if state in ("syncing", "offline", "error") and now != "Looking for changes" else next_check(self.status)
+        now = now if state in ("syncing", "offline", "error") and not now.startswith(("Looking", "Finding")) else next_check(self.status)
         if now:
             entries.append((now, None))
         if act == "restart_sync":
