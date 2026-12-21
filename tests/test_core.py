@@ -11,11 +11,11 @@ class CoreTest(RcloneCase):
         super().setUp()
         self.cloud = self.tmp / "cloud"; (self.cloud / "Work").mkdir(parents=True); (self.cloud / "Other").mkdir()
         (self.cloud / "Work" / "w.txt").write_text("w"); (self.cloud / "Other" / "o.txt").write_text("o")
-        self.local = self.tmp / "Work"; self.notes = []
+        self.local = self.tmp / "Work"; self.notes, self.finished = [], []
         self.settings = Settings(self.tmp / "settings.json")
         self.settings.update(signed_in=datetime.now(timezone.utc).isoformat())
         self.core = Core(self.rc, self.settings, self.tmp / "data", base=str(self.cloud), machine="laptop",
-                         notify=lambda *a: self.notes.append(a), online=lambda: True)
+                         notify=lambda *a: (self.finished if a[0] == "synced" else self.notes).append(a), online=lambda: True)
 
     def setup_sync(self):
         self.core.preview_sync("Work", str(self.local)); self.core.setup_sync("Work", str(self.local))
@@ -138,3 +138,17 @@ class CoreTest(RcloneCase):
         with mock.patch("icloud_sync.core.shutil.disk_usage", return_value=mock.Mock(free=1)):
             self.assertFalse(self.core.preview_sync("Work", str(self.local))["fits"])
             with self.assertRaises(ValueError): self.core.setup_sync("Work", str(self.local))
+
+    def test_tells_you_when_a_sync_with_changes_finishes(self):
+        self.setup_sync(); self.finished.clear()
+        self.core.sync_now(); self.core.tick()       # nothing changed, but you asked
+        self.assertEqual(self.finished[-1][:2], ("synced", "iCloud Drive is up to date"))
+        self.finished.clear()
+        self.core.scheduler.sync_now(); self.core.tick()    # a routine check that found nothing stays quiet
+        self.assertEqual(self.finished, [])
+        (self.cloud / "Work/new.txt").write_text("n"); (self.cloud / "Work/two.txt").write_text("2")
+        self.core.scheduler.sync_now(); self.core.tick()
+        self.assertEqual(self.finished[-1], ("synced", "Sync finished", "2 files copied. Everything is up to date."))
+        self.finished.clear(); (self.local / "new.txt").unlink()
+        self.core.scheduler.sync_now(); self.core.tick()
+        self.assertEqual(self.finished[-1], ("synced", "Sync finished", "1 file deleted. Everything is up to date."))

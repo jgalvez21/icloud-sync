@@ -3,7 +3,7 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith about".split()
 
 THEMED = ("dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
@@ -41,6 +41,17 @@ def child(name, out):
         if name == "icons": win.browser.selection.set_selected(1)
         if name == "columns": win.browser.columns[0].selection.set_selected(2)
         if name in ("renew", "setup", "mass_delete"): win.show_screen(name)
+        if name in ("properties", "moveto"):
+            from icloud_sync.ui.browser import File
+            from icloud_sync.ui.filedialogs import MoveTo, Properties
+            yield
+            (Properties(File(demo.FILES[""][3]), None, service) if name == "properties" else MoveTo(File(demo.FILES[""][3]), service, print)).present(win)
+            yield
+        if name == "openwith":
+            from icloud_sync.ui.openwith import OpenWith
+            yield
+            OpenWith("/usr/share/common-licenses/GPL-3", "Notes.txt", print).present(win)
+            yield
         if name == "preview_sync":
             win.show_screen("setup"); yield; click(win, "Continue")
         if name in ("code", "phones"):

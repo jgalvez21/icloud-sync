@@ -11,7 +11,7 @@ def tree(d): return {f.relative_to(d).as_posix(): f.read_bytes() for f in Path(d
 def run(lib, top, job): return subprocess.Popen([sys.executable, str(ROOT / "tests/run_core.py"), str(lib), str(top), job, str(BINARY)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
 
 def finish(lib, top, conflicts=False):
-    out = run(lib, top, "finish").communicate(timeout=50)[0]; assert "END idle  []" in out and ("NOTIFY conflicts" in out) == conflicts and out.count("NOTIFY") == conflicts, out[-1500:]
+    out = run(lib, top, "finish").communicate(timeout=50)[0]; assert "END idle  []" in out and ("NOTIFY conflicts" in out) == conflicts and out.count("NOTIFY") - out.count("NOTIFY synced") == conflicts, out[-1500:]
 
 def quit_halfway(process, how, halfway):
     end = time.time() + 20

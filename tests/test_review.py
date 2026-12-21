@@ -140,7 +140,7 @@ class CoreReview(RcloneCase):
         Settings(self.tmp / "s.json").update(signed_in=datetime.now(timezone.utc).isoformat()); self.core = self.make()
 
     def make(self):
-        return Core(self.rc, Settings(self.tmp / "s.json"), self.tmp / "data", base=str(self.cloud), machine="laptop", notify=lambda *a: self.notes.append(a), online=lambda: True)
+        return Core(self.rc, Settings(self.tmp / "s.json"), self.tmp / "data", base=str(self.cloud), machine="laptop", notify=lambda *a: a[0] != "synced" and self.notes.append(a), online=lambda: True)
 
     def set_up(self):
         self.core.setup_sync("Work", str(self.local)); self.core.tick(); self.assertEqual(self.core.status()["state"], "idle", self.core.status())

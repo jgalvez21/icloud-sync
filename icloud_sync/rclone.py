@@ -131,7 +131,8 @@ class Rclone:
         s = self._call("core/stats", {"group": f"job/{job}"}, 10)
         return {"done": s["transfers"], "files": s["totalTransfers"], "bytes_done": s["bytes"], "bytes": s["totalBytes"],
                 "seconds_left": s["eta"], "listed": s.get("listed", 0),
-                "steps": s.get("checks", 0) + s.get("deletes", 0) + s.get("renames", 0)}
+                "steps": s.get("checks", 0) + s.get("deletes", 0) + s.get("renames", 0),
+                "current": [t["name"] for t in s.get("transferring") or []][:5]}
 
     def allow_sync(self):
         self._stopping = False
@@ -151,7 +152,17 @@ class Rclone:
             try:
                 return self._call_job(command, params, stoppable=True)
             finally:
+                self._count_changes()
                 self._job = None
+
+    changes = (0, 0)    # (files copied, files deleted) by two-way syncs since the caller last reset it
+
+    def _count_changes(self):
+        try:
+            s = self._call("core/stats", {"group": f"job/{self._job}"}, 10) if self._job is not None else {}
+        except RcloneError:
+            return
+        self.changes = (self.changes[0] + s.get("transfers", 0), self.changes[1] + s.get("deletes", 0))
 
     def _call(self, command, params, timeout):
         self.start()

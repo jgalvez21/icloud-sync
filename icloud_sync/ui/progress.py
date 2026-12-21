@@ -1,7 +1,7 @@
 """Finder-style sync progress: a small pie that fills up, with the details one click away."""
 import math
 from gi.repository import Adw, Graphene, Gsk, Gtk
-from ..reminders import activity, ago, fraction, headline, next_check
+from ..reminders import activity, ago, copying, fraction, headline, next_check
 
 
 class Pie(Gtk.Widget):
@@ -50,6 +50,7 @@ class SyncButton(Gtk.MenuButton):
         self.title = Gtk.Label(xalign=0, wrap=True, max_width_chars=30, css_classes=["heading"])
         self.bar = Gtk.ProgressBar(css_classes=["slim"])
         self.detail = Gtk.Label(xalign=0, wrap=True, max_width_chars=34, css_classes=["dim", "small", "numbers"])
+        self.file = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=34, css_classes=["small"])
         self.now = Gtk.Label(xalign=0, hexpand=True, wrap=True, max_width_chars=22, css_classes=["small", "numbers"])
         self.button = Gtk.Button(valign=Gtk.Align.CENTER, css_classes=["small-button"])
         self.button.connect("clicked", lambda _: act(self.action))
@@ -57,7 +58,7 @@ class SyncButton(Gtk.MenuButton):
         foot.append(self.now)
         foot.append(self.button)
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, width_request=270, css_classes=["sync-panel"])
-        for widget in (self.title, self.bar, self.detail, foot):
+        for widget in (self.title, self.bar, self.detail, self.file, foot):
             self.panel.append(widget)
         self.set_popover(Gtk.Popover(child=self.panel, position=Gtk.PositionType.RIGHT))
 
@@ -79,6 +80,8 @@ class SyncButton(Gtk.MenuButton):
         for label, text in ((self.title, title), (self.detail, detail), (self.now, now)):
             label.set_label(text)
         self.detail.set_visible(bool(detail))
+        self.file.set_label(copying(status))
+        self.file.set_visible(bool(self.file.get_label()))
         self.button.set_label(button)
         syncing = status["state"] == "syncing"
         self.bar.set_visible(syncing and done is not None)

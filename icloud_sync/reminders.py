@@ -44,6 +44,13 @@ def progress_text(status):
         detail += f", about {round(left / 60)} min left" if left < 5400 else f", about {round(left / 3600)} hours left"
     return f"Syncing {p['done']:,} of {p['files']:,} file{'' if p['files'] == 1 else 's'}", detail
 
+def copying(status):
+    """'Copying a.jpg and 2 more', or '' when no file is on its way."""
+    names = [n.rsplit("/", 1)[-1] for n in ((status.get("progress") or {}).get("current") or [])]
+    if status["state"] != "syncing" or not names:
+        return ""
+    return f"Copying {names[0]}" + (f" and {len(names) - 1} more" if len(names) > 1 else "")
+
 STUCK_SECONDS = 120
 
 def _soon(status):

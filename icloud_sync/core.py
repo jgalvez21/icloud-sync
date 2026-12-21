@@ -386,6 +386,7 @@ class Core:
     # --- syncing
 
     def sync_now(self):
+        self._asked = True      # you'll hear when it's done, even if nothing changed
         if self.syncer:
             self.syncer.retry_skipped()
         self._retry_at = self._failures = 0
@@ -419,6 +420,7 @@ class Core:
 
     def _sync(self, how=None):
         self._resumed, self._syncing = self.syncer.was_cut_off(), True
+        asked, self._asked, self.rc.changes = self._asked, False, (0, 0)
         self.rc.allow_sync()
         self.changed()
         try:
@@ -433,7 +435,17 @@ class Core:
         finally:
             self._syncing, self._count, self._progress, self._samples = False, (0, 0), None, []
         self._report(result, how)
+        if result.ok and not self._interrupted:
+            self._tell_done(asked)
         self.changed()
+
+    def _tell_done(self, asked):
+        copied, deleted = self.rc.changes
+        said = [f"{n} file{'' if n == 1 else 's'} {word}" for n, word in ((copied, "copied"), (deleted, "deleted")) if n]
+        if said:
+            self.notify("synced", "Sync finished", f"{' and '.join(said)}. Everything is up to date.")
+        elif asked:
+            self.notify("synced", "iCloud Drive is up to date", "Nothing needed to change.")
 
     def _report(self, result, how):
         if result.conflicts:
@@ -476,7 +488,7 @@ class Core:
             self._retry_at = time.monotonic() + min(900, 30 * 2 ** min(self._failures, 5))
             self._failures += 1
 
-    _retry_at, _resumed = 0, False
+    _retry_at, _resumed, _asked = 0, False, False
 
     # --- sign-in
 

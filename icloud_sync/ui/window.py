@@ -1,9 +1,12 @@
 """The main window."""
 from pathlib import Path
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
-from ..reminders import activity, ago, fraction, next_check, progress_text
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from ..reminders import activity, ago, copying, fraction, next_check, progress_text
 from .about import About
 from .browser import Browser
+from . import opener
+from .filedialogs import MoveTo, Properties
+from .openwith import OpenWith
 from .preview import Preview
 from .progress import SyncButton
 from .setup import Setup
@@ -13,9 +16,9 @@ PLACES = [("iCloud", None), ("iCloud Drive", "ics-cloud-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
           ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic")]
 LIGHTS = "close,minimize,maximize:"
-NEEDS_FILE = ("open", "quick-look", "rename", "trash", "save-copy")
+NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "move-to", "properties", "trash", "save-copy")
 ACCELS = {"back": ["<Alt>Left", "<Ctrl>bracketleft"], "forward": ["<Alt>Right", "<Ctrl>bracketright"],
-          "new-folder": ["<Ctrl><Shift>n"], "refresh": ["F5", "<Ctrl>r"], "search": ["<Ctrl>f"],
+          "new-folder": ["<Ctrl><Shift>n"], "refresh": ["F5", "<Ctrl>r"], "search": ["<Ctrl>f"], "properties": ["<Ctrl>i", "<Alt>Return"],
           "view-icons": ["<Ctrl>1"], "view-list": ["<Ctrl>2"], "view-columns": ["<Ctrl>3"]}
 
 
@@ -85,6 +88,11 @@ class Window(Adw.ApplicationWindow):
                 box.append(sync)
             row = Gtk.ListBoxRow(child=box)
             row.place, row.badge, row.sync = name, badge, sync
+            if name == "iCloud Drive":      # drop here to move to the top of iCloud Drive
+                drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+                drop.connect("accept", lambda _t, d: bool(d.get_drag()))
+                drop.connect("drop", lambda _t, path, _x, _y: self.move_into(path, "") or True)
+                row.add_controller(drop)
             self.rows[name] = row
             self.places.append(row)
         self.places.connect("row-activated", lambda _l, row: self.go_place(row.place))
@@ -166,7 +174,8 @@ class Window(Adw.ApplicationWindow):
         table = {"back": self.back, "forward": self.forward, "new-folder": self.new_folder,
                  "add-files": self.add_files, "refresh": self.load, "sync-now": self.sync_now, "pause": self.pause,
                  "setup": lambda: self.show_screen("setup"), "recovered": self.open_recovered, "about": lambda: About().present(self), "search": self.search.grab_focus,
-                 "open": on_file(self.open), "quick-look": on_file(self.quick_look), "rename": on_file(self.rename),
+                 "open": on_file(self.open), "open-with": on_file(self.open_with), "quick-look": on_file(self.quick_look), "rename": on_file(self.rename),
+                 "move-to": on_file(self.move_to), "properties": on_file(self.properties),
                  "save-copy": on_file(self.save_copy), "trash": on_file(self.trash)}
         for name, view in self.view_buttons.items():
             table["view-" + name] = lambda view=view: view.set_active(True)
@@ -305,15 +314,27 @@ class Window(Adw.ApplicationWindow):
             count += f" ({len(s['skipped'])} can't sync)"
         self.count.set_label(count)
         done = fraction(s) if s["state"] == "syncing" else None
-        self.sync_bar.set_visible(done is not None)
-        self.sync_bar.set_fraction(done or 0)
+        self.sync_bar.set_visible(s["state"] == "syncing")
+        self._pulse(s["state"] == "syncing" and done is None)
+        if done is not None:
+            self.sync_bar.set_fraction(done)
         now, _, action = activity(s)
         self.synced.set_tooltip_text(next_check(s) or None)
         if s["state"] == "syncing":
-            text = progress_text(s)[done is not None] or "Checking iCloud"
-            words = now if action == "restart_sync" else f"{text}, {now}" if done is not None else text
+            head, detail = progress_text(s)
+            text = detail if done is not None else ", ".join(filter(None, (head, detail)))
+            file = copying(s)
+            words = now if action == "restart_sync" else f"{file}, {text}" if file else f"{text}, {now}" if done is not None else text
         words = {"syncing": words if s["state"] == "syncing" else "", "offline": "Offline", "paused": "Paused"}
         self.synced.set_label(words.get(s["state"]) or ago(s["last_sync"]))
+
+    def _pulse(self, on):
+        """While it's still looking for changes, the bar moves to show it's working."""
+        if on and not getattr(self, "_pulsing", None):
+            self._pulsing = GLib.timeout_add(150, lambda: self.sync_bar.pulse() or True)
+        elif not on and getattr(self, "_pulsing", None):
+            GLib.source_remove(self._pulsing)
+            self._pulsing = None
 
     # --- moving around
 
@@ -423,7 +444,7 @@ class Window(Adw.ApplicationWindow):
         for name in NEEDS_FILE:
             action = self.lookup_action(name)
             if action:
-                action.set_enabled(bool(chosen) and not (name == "save-copy" and chosen.is_dir))
+                action.set_enabled(bool(chosen) and not (name in ("save-copy", "open-with") and chosen.is_dir))
 
     # --- working with files
 
@@ -449,24 +470,27 @@ class Window(Adw.ApplicationWindow):
     def pause(self):
         self.service.call("resume" if self.status and self.status["state"] == "paused" else "pause", failed=self._warn)
 
-    def open(self, file):
+    def open(self, file, choose=False):
+        """In the default app for its kind, like Files. choose, or no default, asks which app."""
         if file.is_dir:
             self.go("folder", file.path)
             return
-
-        def launched(launcher, result):
-            try:
-                launcher.launch_finish(result)
-            except GLib.Error:
-                self.toast("No app on this computer opened that file.")
+        ask = lambda path: OpenWith(path, file.name, self.toast).present(self)
 
         def ready(result):
             if result["read_only"]:
                 self.toast("Opened a read-only copy. Use Save a copy to edit it.")
-            Gtk.FileLauncher.new(Gio.File.new_for_path(result["path"])).launch(self, None, launched)
+            if choose:
+                ask(result["path"])
+            else:
+                opener.open_file(self, result["path"], ask, lambda: self.toast("No app on this computer opened that file."))
         if file.data["status"] == "cloud":
             self.toast(f"Downloading {file.name}")
         self.service.call("open", file.path, done=ready, failed=self._warn)
+
+    def open_with(self, file):
+        if not file.is_dir:
+            self.open(file, choose=True)
 
     def quick_look(self, file):
         Preview(self, self.service, file, self.open).present()
@@ -506,7 +530,13 @@ class Window(Adw.ApplicationWindow):
     def move_into(self, path, folder):
         parent, _, name = path.rpartition("/")
         if parent != folder and path != folder:
-            self._do("move", path, f"{folder}/{name}", said=f"Moved to {folder.rpartition('/')[2]}")
+            self._do("move", path, f"{folder}/{name}".lstrip("/"), said=f"Moved to {folder.rpartition('/')[2] or 'iCloud Drive'}")
+
+    def move_to(self, file):
+        MoveTo(file, self.service, lambda folder: self.move_into(file.path, folder)).present(self)
+
+    def properties(self, file):
+        Properties(file, self.local_path(file), self.service).present(self)
 
     def upload(self, paths, folder):
         """One at a time, so adding many files doesn't hold up everything else."""
@@ -567,8 +597,10 @@ class Window(Adw.ApplicationWindow):
     def show_menu(self, widget, x, y):
         menu = Gio.Menu()
         if self.browser.selected() and widget is not self.browser:
-            groups = [[("Open", "open"), ("Quick Look", "quick-look")],
-                      [("Rename", "rename"), ("Save a copy", "save-copy")], [("Move to Trash", "trash")]]
+            groups = [[("Open", "open"), *([("Open With…", "open-with")] * (not self.browser.selected().is_dir)),
+                       ("Quick Look", "quick-look")],
+                      [("Rename", "rename"), ("Move to…", "move-to"), ("Save a copy", "save-copy")],
+                      [("Properties", "properties")], [("Move to Trash", "trash")]]
         else:
             groups = [[("New folder", "new-folder"), ("Add files", "add-files"), ("Refresh", "refresh")]]
         for group in groups:

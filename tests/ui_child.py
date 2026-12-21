@@ -99,7 +99,9 @@ def checks(win):
     win.upload(["/a", "/bad", "/c"], ""); until(lambda: done == ["/a", "/c"] and not win._uploads)
     # sync progress: spinner while checking, then a filling pie, then gone
     sync = win.rows["Synced files"].sync; p = dict(done=1, files=4, bytes_done=1e6, bytes=4e6, seconds_left=None, listed=9)
-    service.push(state="syncing", progress=dict(p, files=0)); assert sync.get_visible() and sync.face.get_visible_child_name() == "checking" and not win.sync_bar.get_visible() and win.synced.get_label() == "Checking iCloud"
+    service.push(state="syncing", progress=dict(p, files=0)); assert sync.get_visible() and sync.face.get_visible_child_name() == "checking" and win.sync_bar.get_visible() and win.synced.get_label() == "Checking iCloud, 9 items so far"
+    # what it's copying right now, in the panel and at the bottom of the window
+    service.push(progress=dict(p, current=["Photos/IMG_1.heic", "b.txt", "c.txt"])); assert sync.file.get_label() == "Copying IMG_1.heic and 2 more" and sync.file.get_visible() and win.synced.get_label() == "Copying IMG_1.heic and 2 more, 1 MB of 4 MB"
     service.push(progress=p); assert sync.face.get_visible_child_name() == "copying" and sync.pie.fraction == .25 == win.sync_bar.get_fraction() and win.sync_bar.get_visible() and win.synced.get_label() == "1 MB of 4 MB, Waiting for iCloud to respond"
     service.push(progress=dict(p, speed=2_500_000)); assert sync.now.get_label() == "2.5 MB/s" and sync.button.get_label() == "Pause"
     service.push(progress=dict(p, still=150)); assert sync.button.get_label() == "Restart" and sync.face.get_visible_child_name() == "waiting" and win.synced.get_label().startswith("Stuck")
@@ -110,6 +112,27 @@ def checks(win):
     assert sync.get_visible() and not win.sync_bar.get_visible() and sync.title.get_label() == "Up to date" and sync.face.get_visible_child_name() == "waiting" and sync.sign.get_icon_name() == "ics-synced-symbolic"
     assert sync.detail.get_label().startswith(("Synced just now", "Last synced")) and sync.now.get_label() == "Next check in about 10 min" and sync.button.get_label() == "Sync now"
     sync.button.emit("clicked"); assert service.calls[-1][0] == "sync_now" and not win.rows["iCloud Drive"].sync.get_visible()
+    # Move to…: one level at a time, never into itself, and the top of iCloud Drive is a place too
+    from icloud_sync.ui.filedialogs import MoveTo, Properties
+    work = File(demo.FILES[""][2]); moved = []
+    m = MoveTo(work, service, moved.append); m.present(win); until(lambda: m.list.get_row_at_index(0) is not None)
+    names = lambda: [r.path for r in iter(lambda i=iter(range(99)): m.list.get_row_at_index(next(i)), None)]
+    assert "Work" not in names() and "Family" in names() and not m.here.get_sensitive()      # it's already here
+    m.go("Family"); assert m.here.get_sensitive(); m.chosen(); assert moved == ["Family"]
+    m = MoveTo(File(demo.FILES["Work"][0]), service, moved.append); m.present(win); s = time.monotonic(); until(lambda: time.monotonic() - s > .2)
+    assert not m.here.get_sensitive() and m.list.get_row_at_index(0) is None      # its only neighbour would be itself; m.go(""); assert m.here.get_sensitive(); m.close()
+    calls = len(service.calls); win.move_into("Work/Clients", ""); assert service.calls[calls] == ("move", ("Work/Clients", "Clients"))
+    # Properties
+    p = Properties(File(demo.FILES[""][4]), None, service); p.present(win)
+    facts = {t: r.get_subtitle() for t, r in p.rows.items()}
+    assert facts["Name"] == "Budget 2027.xlsx" and facts["Size"] == "48.0\xa0kB (48,000 bytes)" and facts["Kind"] == "Office Open XML workbook" and facts["Where"] == "iCloud Drive" and facts["Status"] == "In iCloud" and facts["On this computer"] == "No, only in iCloud", facts
+    p.close(); p = Properties(File(demo.FILES["Work"][0]), None, service); p.present(win)
+    until(lambda: p.rows["Size"].get_subtitle() != "Counting…"); assert p.rows["Size"].get_subtitle() == "1 item (subfolders not counted)" and p.rows["Where"].get_subtitle() == "iCloud Drive/Work"; p.close()
+    # Open With lists apps, and the file menu offers it with Move to… and Properties
+    from icloud_sync.ui.openwith import OpenWith
+    import tempfile; note = tempfile.NamedTemporaryFile(suffix=".txt", delete=False); note.write(b"hi"); note.close()
+    o = OpenWith(note.name, "note.txt", print); o.present(win); assert o.list.get_row_at_index(0) is not None and o.always.get_title().startswith("Always use for"); o.close()
+    for name in ("open-with", "move-to", "properties"): assert win.lookup_action(name) is not None
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]
