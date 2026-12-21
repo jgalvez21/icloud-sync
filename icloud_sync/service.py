@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import gi
 from gi.repository import Gio, GLib
+from . import gaming
 from .errors import RcloneError, explain, scrub
 
 NAME = "io.github.icloudsync.Service"
@@ -154,7 +155,8 @@ def main():
     launcher = json.loads(os.environ.get("ICLOUD_SYNC_LAUNCHER", '["icloud-sync"]'))
     network = Gio.NetworkMonitor.get_default()
     core = Core(rc, Settings(config / "settings.json"), data, socket.gethostname().split(".")[0],
-                Notifier(connection, launcher).send, network.get_network_available, get_key=config_key)
+                Notifier(connection, launcher).send, network.get_network_available, get_key=config_key,
+                playing=gaming.Watcher().playing)
     loop, stopping = GLib.MainLoop(), threading.Event()
     service = Service(core, connection)
     watcher = Watcher(core.scheduler.changed)

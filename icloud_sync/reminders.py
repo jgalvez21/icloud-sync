@@ -75,6 +75,8 @@ def activity(status):
         return f"Trying again {again or 'when you reconnect'}", "Try now", "sync_now"
     if state == "error":
         return f"Trying again {again}" if again else "", "Try now", "sync_now"
+    if state == "gaming":
+        return "Carries on when the game closes", None, None
     if state == "paused":
         return "Nothing syncs until you resume", "Resume", "resume"
     return "", None, None
@@ -84,7 +86,7 @@ def headline(status):
     state = status["state"]
     if state == "syncing":
         return progress_text(status)
-    return {"offline": ("Waiting for a connection", ""), "paused": ("Syncing is paused", ""),
+    return {"offline": ("Waiting for a connection", ""), "paused": ("Syncing is paused", ""), "gaming": ("Paused while you play", ""),
             "error": ("Syncing isn't working", (status.get("message") or "").split("\n")[0][:160])}.get(state, ("", ""))
 
 def next_check(status):

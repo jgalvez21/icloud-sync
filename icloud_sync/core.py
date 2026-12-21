@@ -28,7 +28,7 @@ def _free(target):
 
 class Core:
     def __init__(self, rc, settings, data_dir, machine, notify, online, base=REMOTE + ":",
-                 changed=lambda: None, get_key=lambda create: None):
+                 changed=lambda: None, get_key=lambda create: None, playing=lambda: None):
         self.rc, self.settings, self.data, self.get_key = rc, settings, Path(data_dir), get_key
         self.base, self.machine, self.notify, self.online, self.changed = base, machine, notify, online, changed
         self.drive = Drive(rc, base, self.data / "opened")
@@ -37,7 +37,8 @@ class Core:
         if settings["paused"]:
             self.scheduler.pause()
         rc.on_auth = self._auth_error
-        rc.keep_going = self._disk_problem
+        self.playing, self._game = playing, None      # playing() names a running game, or None
+        rc.keep_going = lambda: self._disk_problem() or self._game_started()
         self._progress, self._samples, self._failures = None, [], 0
         self._suspect = self._auth_failed = self._syncing = False
         self._problem = None        # (state, message) from the last run
@@ -73,6 +74,8 @@ class Core:
             pass
         elif self.settings["paused"]:
             state, message = "paused", ""
+        elif self._game:
+            state, message = "gaming", ""
         elif self._pending and not self._problem:
             state, message = "syncing", ""
         return {"state": state, "message": message,
@@ -297,6 +300,13 @@ class Core:
             folder = folder.parent
         return shutil.disk_usage(folder).free
 
+    def _game_started(self):
+        """Stops a running sync when a game starts. It carries on where it left off once the game closes."""
+        game = self.playing()
+        if game:
+            self._game, self._cut_by_game = game, True
+            return f"Paused while {game} is running"
+
     def _disk_problem(self):
         """Stops a download that would fill the disk."""
         if self._free_bytes(Path(self.settings["local_path"])) < SPARE_BYTES:
@@ -435,7 +445,7 @@ class Core:
         finally:
             self._syncing, self._count, self._progress, self._samples = False, (0, 0), None, []
         self._report(result, how)
-        if result.ok and not self._interrupted:
+        if result.ok and not self._interrupted and not self._game:
             self._tell_done(asked)
         self.changed()
 
@@ -454,7 +464,7 @@ class Core:
                         f"{n} file{'s' if n > 1 else ''} changed in two places. Compare them when you can.")
         if how == "delete":
             self._pending = None        # permission to delete covers one attempt
-        if not result.ok and (self._interrupted or self.settings["paused"]):
+        if not result.ok and (self._interrupted or self.settings["paused"] or self._game):
             return
         if result.ok or result.kind in _DECISIONS:
             self._pending = None
@@ -488,7 +498,7 @@ class Core:
             self._retry_at = time.monotonic() + min(900, 30 * 2 ** min(self._failures, 5))
             self._failures += 1
 
-    _retry_at, _resumed, _asked = 0, False, False
+    _retry_at, _resumed, _asked, _cut_by_game = 0, False, False, False
 
     # --- sign-in
 
@@ -597,6 +607,15 @@ class Core:
                 return
             if self.settings["paused"]:
                 return
+            game = self.playing()
+            if game != self._game:
+                if not game and self._cut_by_game:
+                    self._cut_by_game = False
+                    self.scheduler.sync_now()       # finish what the game interrupted
+                self._game = game
+                self.changed()
+            if game:
+                return      # nothing syncs while you play; what's due runs when the game closes
             if self._pending:
                 if time.monotonic() >= self._retry_at:
                     self._sync(self._pending)

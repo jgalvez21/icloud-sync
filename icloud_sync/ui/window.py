@@ -314,27 +314,17 @@ class Window(Adw.ApplicationWindow):
             count += f" ({len(s['skipped'])} can't sync)"
         self.count.set_label(count)
         done = fraction(s) if s["state"] == "syncing" else None
-        self.sync_bar.set_visible(s["state"] == "syncing")
-        self._pulse(s["state"] == "syncing" and done is None)
-        if done is not None:
-            self.sync_bar.set_fraction(done)
+        # A routine check stays quiet down here (its details are in the sidebar panel); the bar is for copying.
+        self.sync_bar.set_visible(done is not None)
+        self.sync_bar.set_fraction(done or 0)
         now, _, action = activity(s)
         self.synced.set_tooltip_text(next_check(s) or None)
         if s["state"] == "syncing":
-            head, detail = progress_text(s)
-            text = detail if done is not None else ", ".join(filter(None, (head, detail)))
-            file = copying(s)
-            words = now if action == "restart_sync" else f"{file}, {text}" if file else f"{text}, {now}" if done is not None else text
-        words = {"syncing": words if s["state"] == "syncing" else "", "offline": "Offline", "paused": "Paused"}
+            text, file = progress_text(s)[1], copying(s)
+            words = now if action == "restart_sync" else "Checking for changes" if done is None \
+                else f"{file}, {text}" if file else f"{text}, {now}"
+        words = {"syncing": words if s["state"] == "syncing" else "", "offline": "Offline", "paused": "Paused", "gaming": "Paused while you play"}
         self.synced.set_label(words.get(s["state"]) or ago(s["last_sync"]))
-
-    def _pulse(self, on):
-        """While it's still looking for changes, the bar moves to show it's working."""
-        if on and not getattr(self, "_pulsing", None):
-            self._pulsing = GLib.timeout_add(150, lambda: self.sync_bar.pulse() or True)
-        elif not on and getattr(self, "_pulsing", None):
-            GLib.source_remove(self._pulsing)
-            self._pulsing = None
 
     # --- moving around
 

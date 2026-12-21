@@ -33,6 +33,7 @@ STATES = {
     "syncing": ("syncing", "Syncing…", None, None),
     "offline": ("waiting", "Offline", None, None),
     "paused": ("waiting", "Syncing is paused", "Resume syncing", "resume"),
+    "gaming": ("waiting", "Paused while you play", None, None),
     "no_folder": ("cloud", "Nothing is synced yet", "Choose files", "show:setup"),
     "signed_out": ("problem", "Not signed in", None, None),
     "keyring": ("problem", "Unlock your keyring", None, None),

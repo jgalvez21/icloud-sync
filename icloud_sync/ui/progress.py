@@ -66,9 +66,12 @@ class SyncButton(Gtk.MenuButton):
         """status None hides it (another place in the sidebar shows the sync)."""
         now, button, self.action = activity(status) if status else ("", None, None)
         title, detail = headline(status) if button else ("", "")
-        if status and not button and status["state"] == "idle":
+        if status and not button and status["state"] in ("idle", "gaming"):
             title, detail, now = "Up to date", ago(status["last_sync"]), next_check(status)
             button, self.action = "Sync now", "sync_now"
+            if status["state"] == "gaming":
+                title, now = "Paused while you play", activity(status)[0]
+                button, self.action = " ", None       # nothing to press: it carries on by itself
             if status.get("skipped"):
                 n = len(status["skipped"])
                 detail += f". {n} file{'' if n == 1 else 's'} can't sync"
@@ -83,6 +86,7 @@ class SyncButton(Gtk.MenuButton):
         self.file.set_label(copying(status))
         self.file.set_visible(bool(self.file.get_label()))
         self.button.set_label(button)
+        self.button.set_visible(self.action is not None)
         syncing = status["state"] == "syncing"
         self.bar.set_visible(syncing and done is not None)
         self.bar.set_fraction(done or 0)

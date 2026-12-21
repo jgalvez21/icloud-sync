@@ -99,7 +99,7 @@ def checks(win):
     win.upload(["/a", "/bad", "/c"], ""); until(lambda: done == ["/a", "/c"] and not win._uploads)
     # sync progress: spinner while checking, then a filling pie, then gone
     sync = win.rows["Synced files"].sync; p = dict(done=1, files=4, bytes_done=1e6, bytes=4e6, seconds_left=None, listed=9)
-    service.push(state="syncing", progress=dict(p, files=0)); assert sync.get_visible() and sync.face.get_visible_child_name() == "checking" and win.sync_bar.get_visible() and win.synced.get_label() == "Checking iCloud, 9 items so far"
+    service.push(state="syncing", progress=dict(p, files=0)); assert sync.get_visible() and sync.face.get_visible_child_name() == "checking" and not win.sync_bar.get_visible() and win.synced.get_label() == "Checking for changes" and sync.detail.get_label() == "9 items so far"
     # what it's copying right now, in the panel and at the bottom of the window
     service.push(progress=dict(p, current=["Photos/IMG_1.heic", "b.txt", "c.txt"])); assert sync.file.get_label() == "Copying IMG_1.heic and 2 more" and sync.file.get_visible() and win.synced.get_label() == "Copying IMG_1.heic and 2 more, 1 MB of 4 MB"
     service.push(progress=p); assert sync.face.get_visible_child_name() == "copying" and sync.pie.fraction == .25 == win.sync_bar.get_fraction() and win.sync_bar.get_visible() and win.synced.get_label() == "1 MB of 4 MB, Waiting for iCloud to respond"
@@ -112,6 +112,10 @@ def checks(win):
     assert sync.get_visible() and not win.sync_bar.get_visible() and sync.title.get_label() == "Up to date" and sync.face.get_visible_child_name() == "waiting" and sync.sign.get_icon_name() == "ics-synced-symbolic"
     assert sync.detail.get_label().startswith(("Synced just now", "Last synced")) and sync.now.get_label() == "Next check in about 10 min" and sync.button.get_label() == "Sync now"
     sync.button.emit("clicked"); assert service.calls[-1][0] == "sync_now" and not win.rows["iCloud Drive"].sync.get_visible()
+    # while a game runs: says so, with nothing to press, and the bar stays away
+    service.push(state="gaming"); assert sync.get_visible() and sync.title.get_label() == "Paused while you play" and not sync.button.get_visible()
+    assert sync.now.get_label() == "Carries on when the game closes" and win.synced.get_label() == "Paused while you play" and not win.sync_bar.get_visible()
+    service.push(state="idle"); assert sync.button.get_visible()
     # Move to…: one level at a time, never into itself, and the top of iCloud Drive is a place too
     from icloud_sync.ui.filedialogs import MoveTo, Properties
     work = File(demo.FILES[""][2]); moved = []
