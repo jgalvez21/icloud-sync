@@ -54,12 +54,13 @@ class Skipped(Adw.Dialog):
             empty.add(Adw.ActionRow(title="No files are being left out.", activatable=False))
             return
         if items:
-            group = self._group("Can't sync", "These are left alone on both sides and tried again every few hours, "
+            group = self._group("Can't sync", "These are left alone on both sides and tried again about every hour, "
                                 "or when they change. Ignore one to stop trying and stop hearing about it.")
             for item in items:
                 where = item["folder"] or "iCloud Drive"
+                when = "Trying again now" if item.get("now") else _when(item["at"])
                 row = Adw.ActionRow(title=GLib.markup_escape_text(item["name"]), subtitle_lines=3,
-                                    subtitle=GLib.markup_escape_text(f"{item['why']}\n{where} · {_when(item['at'])}".rstrip(" ·")))
+                                    subtitle=GLib.markup_escape_text(f"{item['why']}\n{where} · {when}".rstrip(" ·")))
                 row.add_prefix(Gtk.Image(icon_name="ics-problem-symbolic"))
                 row.add_suffix(self._button("Try Again", "retry", [item["path"]]))
                 row.add_suffix(self._button("Ignore", "ignore", [item["path"]], "flat"))

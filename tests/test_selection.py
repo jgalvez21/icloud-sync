@@ -122,3 +122,16 @@ class CantSyncTest(RcloneCase):
         self.assertEqual((core.status()["skipped"], core.status()["ignored"]), ([], 1))
         self.assertEqual(core.skipped_items()["ignored"][0]["name"], "bad.band")
         core.unignore(["Work/bad.band"]); self.assertEqual(core.status()["ignored"], 0)
+
+    def test_still_listed_and_ignorable_while_it_is_being_tried_again(self):
+        cloud, local = self.tmp / "cloud", self.tmp / "Work"
+        (cloud / "Work").mkdir(parents=True); (cloud / "Work/a.txt").write_text("a")
+        settings = Settings(self.tmp / "s.json"); settings.update(signed_in=datetime.now(timezone.utc).isoformat())
+        core = Core(self.rc, settings, self.tmp / "data", base=str(cloud), machine="laptop", notify=lambda *a: None, online=lambda: True)
+        core.setup_sync("Work", str(local)); core.tick()
+        core.syncer._save_skips({"bad.band": {"at": 5, "seen": None, "old": False, "why": "iCloud sends a different size"}})
+        core._skipped = core.syncer.skipped(); core.skipped_items()
+        core.syncer._save_skips({})         # the hourly retry takes it off the list while it runs
+        item = core.skipped_items()["items"][0]
+        self.assertEqual((item["path"], item["now"]), ("Work/bad.band", True)); self.assertIn("different size", item["why"])
+        core.ignore(["Work/bad.band"]); self.assertEqual(core.syncer.ignored_files(), ["bad.band"])

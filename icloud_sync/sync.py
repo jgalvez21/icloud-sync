@@ -175,11 +175,12 @@ class Syncer:
         except (OSError, ValueError):
             return []
 
-    def ignore(self, paths):
+    def ignore(self, paths, also=()):
         """Stop trying these: they're left out of syncing for good, and no longer reported.
-        Only files that can't sync now, so they're left out already and nothing looks deleted."""
+        Only files that can't sync now, so they're left out already and nothing looks deleted.
+        also: files the last sync couldn't copy that are off the list while they're tried again."""
         skips = self._skips()
-        chosen = [p for p in paths if p in skips]
+        chosen = [p for p in paths if p in skips or p in also]
         self.state_dir.mkdir(parents=True, exist_ok=True)
         save(self._ignore_file, json.dumps(sorted(set(self.ignored_files()) | set(chosen))))
         self._save_skips({p: s for p, s in skips.items() if p not in chosen})

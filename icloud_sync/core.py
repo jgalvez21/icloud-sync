@@ -491,19 +491,25 @@ class Core:
         if not syncer:
             return {"items": [], "ignored": []}
         item = lambda p: {"path": self._outer(p), "name": split(p)[1], "folder": self._outer(split(p)[0])}
-        return {"items": [{**item(p), **d} for p, d in sorted(syncer.skip_details().items())],
+        details = syncer.skip_details()
+        self._details = {**self._details, **details}
+        for p in self._skipped:
+            if p not in details:        # being tried again right now, so it's off the saved list for a moment
+                details[p] = {**self._details.get(p, {"why": "It couldn't be copied.", "at": 0}), "now": True}
+        return {"items": [{**item(p), "now": False, **d} for p, d in sorted(details.items())],
                 "ignored": [item(p) for p in syncer.ignored_files()]}
 
     def _files_action(self, paths, act):
         inner = [p for p in map(self._inner, paths) if p]
         with self._between_syncs():
             act(self.syncer, inner)
-            self._skipped = self.syncer.skipped()
+            ignored = set(self.syncer.ignored_files())
+            self._skipped = [p for p in self._skipped if p not in ignored]
         self.scheduler.sync_now()
         self.changed()
 
     def ignore(self, paths):
-        self._files_action(paths, lambda s, inner: s.ignore(inner))
+        self._files_action(paths, lambda s, inner: s.ignore(inner, also=self._skipped))
 
     def unignore(self, paths):
         self._files_action(paths, lambda s, inner: s.unignore(inner))
@@ -615,7 +621,7 @@ class Core:
             self._retry_at = time.monotonic() + min(900, 30 * 2 ** min(self._failures, 5))
             self._failures += 1
 
-    _retry_at, _resumed, _asked, _cut_by_game = 0, False, False, False
+    _retry_at, _resumed, _asked, _cut_by_game, _details = 0, False, False, False, {}
 
     # --- sign-in
 
