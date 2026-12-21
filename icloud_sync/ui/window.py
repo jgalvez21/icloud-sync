@@ -4,7 +4,6 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 from ..selection import covers
 from ..reminders import activity, ago, copying, fraction, next_check, progress_text
 from .about import About
-from .browser import Browser
 from . import opener
 from .filedialogs import MoveTo, Properties
 from .openwith import OpenWith
@@ -13,13 +12,15 @@ from .progress import SyncButton
 from .setup import Setup
 from .signin import SignIn
 from .skipped import Skipped
+from .browser import Browser, dragged, drop_target, wants_copy
 
 PLACES = [("iCloud", None), ("iCloud Drive", "ics-cloud-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
           ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic"),
           ("Can't sync", "ics-problem-symbolic")]
 LIGHTS = "close,minimize,maximize:"
-NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "move-to", "properties", "keep-here", "trash", "save-copy")
+NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "properties", "keep-here", "save-copy")   # exactly one item
+NEEDS_ANY = ("move-to", "trash", "copy", "cut")                                                      # one or more
 ACCELS = {"back": ["<Alt>Left", "<Ctrl>bracketleft"], "forward": ["<Alt>Right", "<Ctrl>bracketright"],
           "new-folder": ["<Ctrl><Shift>n"], "refresh": ["F5", "<Ctrl>r"], "search": ["<Ctrl>f"], "properties": ["<Ctrl>i", "<Alt>Return"],
           "view-icons": ["<Ctrl>1"], "view-list": ["<Ctrl>2"], "view-columns": ["<Ctrl>3"]}
@@ -91,11 +92,10 @@ class Window(Adw.ApplicationWindow):
                 box.append(sync)
             row = Gtk.ListBoxRow(child=box)
             row.place, row.badge, row.sync = name, badge, sync
-            if name == "iCloud Drive":      # drop here to move to the top of iCloud Drive
-                drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-                drop.connect("accept", lambda _t, d: bool(d.get_drag()))
-                drop.connect("drop", lambda _t, path, _x, _y: self.move_into(path, "") or True)
-                row.add_controller(drop)
+            if name in ("iCloud Drive", "Synced files"):      # drop here to move to the top of that place
+                place = (lambda: "") if name == "iCloud Drive" else (lambda: self.status["sync_path"])
+                row.add_controller(drop_target(lambda place=place: place() is not None and self.status.get("local_path"),
+                    lambda t, text, _x, _y, place=place: self.move_into(dragged(text), place(), copy=wants_copy(t)) or True))
             self.rows[name] = row
             self.places.append(row)
         self.places.connect("row-activated", lambda _l, row: self.go_place(row.place))
@@ -174,12 +174,17 @@ class Window(Adw.ApplicationWindow):
                 if file:
                     run(file)
             return go
+
+        def on_files(run):
+            return lambda: self.browser.chosen() and run(self.browser.chosen())
         table = {"back": self.back, "forward": self.forward, "new-folder": self.new_folder,
                  "add-files": self.add_files, "refresh": self.load, "sync-now": self.sync_now, "pause": self.pause,
                  "setup": lambda: self.show_screen("setup"), "recovered": self.open_recovered, "about": lambda: About().present(self), "search": self.search.grab_focus,
                  "open": on_file(self.open), "open-with": on_file(self.open_with), "quick-look": on_file(self.quick_look), "rename": on_file(self.rename),
-                 "move-to": on_file(self.move_to), "properties": on_file(self.properties), "keep-here": on_file(self.keep_here),
-                 "save-copy": on_file(self.save_copy), "trash": on_file(self.trash)}
+                 "move-to": on_files(self.move_to), "properties": on_file(self.properties), "keep-here": on_file(self.keep_here),
+                 "save-copy": on_file(self.save_copy), "trash": on_files(self.trash),
+                 "copy": on_files(lambda f: self.clip_files(f, cut=False)), "cut": on_files(lambda f: self.clip_files(f, cut=True)),
+                 "paste": self.paste, "select-all": self.browser.select_all}
         for name, view in self.view_buttons.items():
             table["view-" + name] = lambda view=view: view.set_active(True)
         for name, run in table.items():
@@ -194,6 +199,16 @@ class Window(Adw.ApplicationWindow):
         name = {Gdk.KEY_space: "quick-look", Gdk.KEY_F2: "rename", Gdk.KEY_Delete: "trash"}.get(key)
         if key == Gdk.KEY_BackSpace and state & Gdk.ModifierType.CONTROL_MASK:
             name = "trash"
+        # Ctrl+C, X, V and A act on files only when typing isn't going on, so they still work in the search box.
+        typing = isinstance(self.get_focus(), Gtk.Text)
+        if state & Gdk.ModifierType.CONTROL_MASK and not typing:
+            name = {Gdk.KEY_c: "copy", Gdk.KEY_x: "cut", Gdk.KEY_v: "paste", Gdk.KEY_a: "select-all"}.get(Gdk.keyval_to_lower(key), name)
+            if name in ("paste", "select-all"):
+                action = self.lookup_action(name)
+                action.get_enabled() and action.activate(None)
+                return True
+        if typing and name in ("quick-look", "trash"):
+            return False
         if name and self.browser.selected():
             self.lookup_action(name).activate(None)
             return True
@@ -315,7 +330,8 @@ class Window(Adw.ApplicationWindow):
         if not self.status:
             return
         n, s = self.browser.store.get_n_items(), self.status
-        count = f"{n} item{'' if n == 1 else 's'}"
+        picked = len(self.browser.chosen())
+        count = f"{picked} of {n} selected" if picked > 1 else f"{n} item{'' if n == 1 else 's'}"
         if self.stale:
             count += ", from your last connection"
         if s["skipped"]:
@@ -349,6 +365,7 @@ class Window(Adw.ApplicationWindow):
             self.behind.append((self.mode, self.path))
             self.ahead.clear()
         self.mode, self.path = mode, path
+        self.selection_changed()
         if mode != "search" and self.search.get_text():
             self.search.set_text("")
         self.load()
@@ -440,11 +457,21 @@ class Window(Adw.ApplicationWindow):
         self.area.set_visible_child_name("empty")
 
     def selection_changed(self):
-        chosen = self.browser.selected() if hasattr(self, "browser") else None
+        many = self.browser.chosen() if hasattr(self, "browser") else []
+        chosen = many[0] if len(many) == 1 else None
         for name in NEEDS_FILE:
             action = self.lookup_action(name)
             if action:
                 action.set_enabled(bool(chosen) and not (name in ("save-copy", "open-with") and chosen.is_dir))
+        for name in NEEDS_ANY:
+            action = self.lookup_action(name)
+            if action:
+                action.set_enabled(bool(many))
+        if many is not None and hasattr(self, "count"):
+            self._show_footer()
+        paste = self.lookup_action("paste")
+        if paste:
+            paste.set_enabled(bool(self.clip) and getattr(self, "mode", "") == "folder")
 
     # --- working with files
 
@@ -527,13 +554,58 @@ class Window(Adw.ApplicationWindow):
         self._ask_name("Rename", file.name, "Rename",
                        lambda name: self._do("move", file.path, f"{folder}/{name}".lstrip("/")))
 
-    def move_into(self, path, folder):
-        parent, _, name = path.rpartition("/")
-        if parent != folder and path != folder:
-            self._do("move", path, f"{folder}/{name}".lstrip("/"), said=f"Moved to {folder.rpartition('/')[2] or 'iCloud Drive'}")
+    def move_into(self, paths, folder, copy=False):
+        """Move (or copy) items into folder. Never a folder into itself, and nothing is replaced:
+        a name that's taken gets "copy" added."""
+        if isinstance(paths, str):
+            paths = [paths]
+        inside = lambda p: folder == p or folder.startswith(p + "/")
+        if any(inside(p) for p in paths):
+            return self.toast("A folder can't go inside itself.")
+        if not copy:
+            paths = [p for p in paths if p.rpartition("/")[0] != folder]
+        if not paths:
+            return
+        where = folder.rpartition("/")[2] or "iCloud Drive"
+        if len(paths) == 1 and not copy:
+            return self._do("move", paths[0], f"{folder}/{paths[0].rpartition('/')[2]}".lstrip("/"), said=f"Moved to {where}")
+        self._paste(paths, folder, cut=not copy, where=where)
 
-    def move_to(self, file):
-        MoveTo(file, self.service, lambda folder: self.move_into(file.path, folder)).present(self)
+    def _paste(self, paths, folder, cut, where):
+        def done(result):
+            count = result["done"]
+            text = f"{'Moved' if cut else 'Copied'} {count} item{'s' * (count != 1)} to {where}"
+            if result["failed"]:
+                name, why = result["failed"][0]
+                more = len(result["failed"]) - 1
+                text = f"{text}. “{name}”{f' and {more} more' if more else ''} couldn't be {'moved' if cut else 'copied'}: {why}"
+            self.toast(text)
+            self.load(quiet=True)
+        self.toast(f"{'Moving' if cut else 'Copying'} {len(paths)} item{'s' * (len(paths) != 1)}…")
+        self.service.call("paste", paths, folder, cut, done=done, failed=self._warn)
+
+    # --- copy, cut and paste
+
+    clip = None     # ([paths], cut)
+
+    def clip_files(self, files, cut):
+        self.clip = ([f.path for f in files], cut)
+        count = len(files)
+        what = f"“{files[0].name}”" if count == 1 else f"{count} items"
+        self.toast(f"{what} ready to {'move' if cut else 'paste'}. Open a folder and press Ctrl+V.")
+        self.selection_changed()
+
+    def paste(self):
+        if not self.clip or self.mode != "folder":
+            return
+        paths, cut = self.clip
+        if cut:
+            self.clip = None        # a cut is pasted once, like in Finder
+            self.selection_changed()
+        self.move_into(paths, self.path, copy=not cut)
+
+    def move_to(self, files):
+        MoveTo(files, self.service, lambda folder: self.move_into([f.path for f in files], folder)).present(self)
 
     def properties(self, file):
         Properties(file, self.local_path(file), self.service).present(self)
@@ -578,10 +650,19 @@ class Window(Adw.ApplicationWindow):
             self._do("save_copy", file.path, place, said="Copy saved")
         Gtk.FileDialog(title="Save a copy", initial_name=file.name).save(self, None, chosen)
 
-    def trash(self, file):
-        self._ask(f"Delete “{file.name}”?", "It will be deleted on all your devices. You can get it back from "
-                  "Recently Deleted on iCloud.com for 30 days.", [("delete", "Delete", True)],
-                  lambda _: self._do("trash", file.path, file.is_dir))
+    def trash(self, files):
+        files = files if isinstance(files, list) else [files]
+        title = f"Delete “{files[0].name}”?" if len(files) == 1 else f"Delete {len(files)} items?"
+        self._ask(title, f"{'It' if len(files) == 1 else 'They'} will be deleted on all your devices. You can get "
+                  f"{'it' if len(files) == 1 else 'them'} back from Recently Deleted on iCloud.com for 30 days.",
+                  [("delete", "Delete", True)], lambda _: self._trash_each(files))
+
+    def _trash_each(self, files):
+        if not files:
+            return self.load(quiet=True)
+        first, rest = files[0], files[1:]
+        self.service.call("trash", first.path, first.is_dir, done=lambda _: self._trash_each(rest),
+                          failed=lambda m, k: (self._warn(m, k), self._trash_each(rest)))
 
     def _ask(self, title, text, choices, done):
         dialog = Adw.AlertDialog(heading=title, body=text, close_response="cancel")
@@ -596,17 +677,26 @@ class Window(Adw.ApplicationWindow):
 
     def show_menu(self, widget, x, y):
         menu = Gio.Menu()
-        if self.browser.selected() and widget is not self.browser:
-            groups = [[("Open", "open"), *([("Open With…", "open-with")] * (not self.browser.selected().is_dir)),
-                       ("Quick Look", "quick-look")],
-                      [("Rename", "rename"), ("Move to…", "move-to"), ("Save a copy", "save-copy")],
-                      [*self._keep_entry(self.browser.selected()), ("Properties", "properties")], [("Move to Trash", "trash")]]
+        chosen = self.browser.chosen()
+        edit = [("Copy", "copy", "<Ctrl>c"), ("Cut", "cut", "<Ctrl>x")]
+        if len(chosen) > 1 and widget is not self.browser:
+            groups = [edit, [(f"Move {len(chosen)} Items to…", "move-to")], [("Move to Trash", "trash", "Delete")]]
+        elif chosen and widget is not self.browser:
+            groups = [[("Open", "open"), *([("Open With…", "open-with")] * (not chosen[0].is_dir)),
+                       ("Quick Look", "quick-look", "space")], edit,
+                      [("Rename", "rename", "F2"), ("Move to…", "move-to"), ("Save a copy", "save-copy")],
+                      [*self._keep_entry(chosen[0]), ("Properties", "properties", "<Ctrl>i")], [("Move to Trash", "trash", "Delete")]]
         else:
-            groups = [[("New folder", "new-folder"), ("Add files", "add-files"), ("Refresh", "refresh")]]
-        for group in groups:
+            paste = [("Paste", "paste", "<Ctrl>v")] if self.clip and self.mode == "folder" else []
+            groups = [[("New folder", "new-folder"), ("Add files", "add-files")], paste,
+                      [("Select All", "select-all", "<Ctrl>a"), ("Refresh", "refresh")]]
+        for group in filter(None, groups):
             section = Gio.Menu()
-            for text, action in group:
-                section.append(text, "win." + action)
+            for text, action, *keys in group:
+                item = Gio.MenuItem.new(text, "win." + action)
+                if keys:        # shown in the menu; the keys themselves are handled in _key
+                    item.set_attribute_value("accel", GLib.Variant("s", keys[0]))
+                section.append_item(item)
             menu.append_section(None, section)
         popover = Gtk.PopoverMenu(menu_model=menu, has_arrow=False, halign=Gtk.Align.START)
         popover.set_parent(widget)

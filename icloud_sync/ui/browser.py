@@ -81,15 +81,16 @@ class Browser(Gtk.Stack):
         self.actions, self.folder, self.columns, self.place = actions, "", [], None
         self.pictures = Pictures(actions.service, actions.local_path)
         self.store = Gio.ListStore(item_type=File)
-        self.selection = Gtk.SingleSelection(model=self.store, autoselect=False, can_unselect=True)
-        self.selection.connect("notify::selected-item", lambda *_: actions.selection_changed())
+        # Click, Ctrl+click and Shift+click pick one or many, and dragging over empty space draws a box around them.
+        self.selection = Gtk.MultiSelection(model=self.store)
+        self.selection.connect("selection-changed", lambda *_: actions.selection_changed())
 
         grid = Gtk.GridView(factory=self._factory(self._tile, self._fill_tile),
-                            min_columns=2, max_columns=12)
+                            min_columns=2, max_columns=12, enable_rubberband=True)
         grid.connect("activate", self._activated)
         self._add(grid, "icons")
 
-        table = Gtk.ColumnView()
+        table = Gtk.ColumnView(enable_rubberband=True)
         table.append_column(Gtk.ColumnViewColumn(title="Name", expand=True, resizable=True,
                                                  factory=self._factory(self._row, self._fill_row)))
         for title, text in (("Date modified", lambda f: when(f.data["modified"])), ("Size", size),
@@ -167,25 +168,27 @@ class Browser(Gtk.Stack):
         def menu(gesture, _n, x, y):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             column = next((c for c in self.columns if c.owns(cell.get_item())), None)
-            in_columns = self.get_visible_child_name() == "columns"
-            (column.selection if column and in_columns else self.selection).set_selected(cell.get_position())
+            if column and self.get_visible_child_name() == "columns":
+                column.selection.set_selected(cell.get_position())
+            elif not self.selection.is_selected(cell.get_position()):    # keep a group picked by the user
+                self.selection.select_item(cell.get_position(), True)
             self.actions.show_menu(widget, x, y)
         click = Gtk.GestureClick(button=3)
         click.connect("pressed", menu)
         widget.add_controller(click)
 
-        drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
-        drag.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(cell.get_item().path))
+        def prepare(source, _x, _y):
+            file = cell.get_item()
+            source.set_icon(texture(kind(file)), 16, 16)
+            return Gdk.ContentProvider.new_for_value(drag_text(self.dragging(file)))
+        drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
+        drag.connect("prepare", prepare)
         widget.add_controller(drag)
 
-        def dropped(_target, path, _x, _y):
-            self.actions.move_into(path, cell.get_item().path)
+        def dropped(target, text, _x, _y):
+            self.actions.move_into(dragged(text), cell.get_item().path, copy=wants_copy(target))
             return True
-        drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-        # get_drag() is only set for drags that started in this app.
-        drop.connect("accept", lambda _t, d: bool(cell.get_item() and cell.get_item().is_dir and d.get_drag()))
-        drop.connect("drop", dropped)
-        widget.add_controller(drop)
+        widget.add_controller(drop_target(lambda: cell.get_item() and cell.get_item().is_dir, dropped))
 
     def _picture(self, image, file):
         icon = texture(kind(file))
@@ -220,7 +223,7 @@ class Browser(Gtk.Stack):
         box.set_tooltip_text(file.name)
 
     def _row(self):
-        box = Gtk.Box(spacing=8)
+        box = Gtk.Box(spacing=8, css_classes=["file-row"])
         box.append(Gtk.Image(pixel_size=20))
         box.append(Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.MIDDLE))
         return box
@@ -243,7 +246,7 @@ class Browser(Gtk.Stack):
             for column in self.columns[1:]:
                 self._refresh(column)
             return
-        self.selection.set_selected(Gtk.INVALID_LIST_POSITION)
+        self.selection.unselect_all()
         for page in self.get_pages():
             page.get_child().get_vadjustment().set_value(0)
         self._drop_columns(0)
@@ -282,10 +285,54 @@ class Browser(Gtk.Stack):
             self.actions.service.call("peek", file.path, done=loaded)
         self.actions.service.call("list", file.path, done=loaded, failed=lambda m, _k: self.actions.toast(m))
 
+    def chosen(self):
+        """Everything picked, in the order shown."""
+        if self.get_visible_child_name() == "columns":
+            return [f for f in [self.selected()] if f]
+        picked = self.selection.get_selection()
+        return [self.store.get_item(picked.get_nth(i)) for i in range(picked.get_size())]
+
     def selected(self):
+        """The one item picked, or the first of several."""
         if self.get_visible_child_name() == "columns":
             return next((c.selected() for c in reversed(self.columns) if c.selected()), None)
-        return self.selection.get_selected_item()
+        picked = self.selection.get_selection()
+        return self.store.get_item(picked.get_nth(0)) if picked.get_size() else None
+
+    def dragging(self, file):
+        """Dragging one of the picked items takes them all along; any other item goes alone."""
+        chosen = self.chosen()
+        return chosen if file in chosen else [file]
+
+    def select_all(self):
+        if self.get_visible_child_name() != "columns":
+            self.selection.select_all()
+
+
+def drag_text(files):
+    return "\n".join(f.path for f in files)
+
+
+def dragged(text):
+    return [p for p in text.split("\n") if p]
+
+
+def wants_copy(target):
+    """Ctrl while dropping copies instead of moving."""
+    drop = target.get_current_drop()
+    return bool(drop) and drop.get_actions() == Gdk.DragAction.COPY
+
+
+def drop_target(allowed, dropped):
+    """A place to drop items dragged from this window. It lights up while they're over it."""
+    drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
+    # get_drag() is only set for drags that started in this app.
+    drop.connect("accept", lambda _t, d: bool(d.get_drag() and allowed()))
+    moving = lambda t, *_: Gdk.DragAction.COPY if t.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK else Gdk.DragAction.MOVE
+    drop.connect("enter", moving)
+    drop.connect("motion", moving)
+    drop.connect("drop", dropped)
+    return drop
 
 
 class Column:

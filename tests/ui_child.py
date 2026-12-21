@@ -57,7 +57,7 @@ def checks(win):
     win.go("folder", "Work/Big"); t = until(lambda: count() == 5000 and win.area.get_visible_child_name() == "files")
     print(f"open 5,000 files: {t*1000:.0f} ms, longest freeze {longest[0]*1000:.0f} ms")
     assert longest[0] < .6
-    b.selection.set_selected(3000); chosen = b.selected(); adj = b.get_visible_child().get_vadjustment()
+    b.selection.select_item(3000, True); chosen = b.selected(); adj = b.get_visible_child().get_vadjustment()
     pause = lambda t: (lambda s: until(lambda: time.monotonic() - s > t))(time.monotonic())
     pause(1.2)
     for _ in range(4):      # this display draws slowly, and GTK drops a scroll made before its first layout
@@ -126,6 +126,39 @@ def checks(win):
     m = MoveTo(File(demo.FILES["Work"][0]), service, moved.append); m.present(win); s = time.monotonic(); until(lambda: time.monotonic() - s > .2)
     assert not m.here.get_sensitive() and m.list.get_row_at_index(0) is None      # its only neighbour would be itself; m.go(""); assert m.here.get_sensitive(); m.close()
     calls = len(service.calls); win.move_into("Work/Clients", ""); assert service.calls[calls] == ("move", ("Work/Clients", "Clients"))
+    # many at once: Ctrl/Shift+click, Copy/Cut/Paste, dragging a group, Move to… and Delete for all of them
+    from icloud_sync.ui.browser import drag_text, dragged
+    view_before = b.get_visible_child_name(); win.view_buttons["icons"].set_active(True); win.go("folder", "Work"); until(lambda: b.store.get_n_items() == len(demo.FILES["Work"]))
+    acts = lambda *n: [win.lookup_action(x).get_enabled() for x in n]
+    b.selection.select_item(1, True); b.selection.select_item(2, False)
+    picked = [f.path for f in b.chosen()]; assert picked == [demo.FILES["Work"][1]["path"], demo.FILES["Work"][2]["path"]]
+    assert acts("copy", "cut", "move-to", "trash") == [True] * 4 and acts("rename", "open", "properties") == [False] * 3
+    assert dragged(drag_text(b.dragging(b.store.get_item(1)))) == picked              # dragging one of them takes both
+    assert [f.path for f in b.dragging(b.store.get_item(0))] == ["Work/Clients"]       # any other goes alone
+    calls = len(service.calls); win.move_into(picked, "Work/Clients"); until(lambda: any(c[0] == "paste" for c in service.calls[calls:]))
+    assert next(c for c in service.calls[calls:] if c[0] == "paste") == ("paste", (picked, "Work/Clients", True))
+    calls = len(service.calls); win.move_into(["Work/Clients"], "Work/Clients/Sub"); win.move_into(picked, "Work")
+    pause(.1); assert not [c for c in service.calls[calls:] if c[0] in ("move", "paste")]   # into itself, or already there
+    assert not acts("paste")[0]; win.lookup_action("copy").activate(None); assert acts("paste")[0]
+    win.go("folder", "Family"); until(lambda: b.store.get_n_items() == len(demo.FILES["Family"]))
+    calls = len(service.calls); win.lookup_action("paste").activate(None); until(lambda: any(c[0] == "paste" for c in service.calls[calls:]))
+    assert next(c for c in service.calls[calls:] if c[0] == "paste") == ("paste", (picked, "Family", False)) and acts("paste")[0]  # a copy can be pasted again
+    win.go("folder", "Work"); until(lambda: b.store.get_n_items() == len(demo.FILES["Work"]))
+    b.selection.select_item(1, True); b.selection.select_item(2, False); win.lookup_action("cut").activate(None)
+    win.go("folder", ""); until(lambda: b.store.get_n_items() == len(demo.FILES[""]))
+    calls = len(service.calls); win.lookup_action("paste").activate(None); until(lambda: any(c[0] == "paste" for c in service.calls[calls:]))
+    assert next(c for c in service.calls[calls:] if c[0] == "paste") == ("paste", (picked, "", True)) and not acts("paste")[0]  # a cut goes once
+    win.go("recent", ""); assert not acts("paste")[0]
+    win.go("folder", "Work"); until(lambda: b.store.get_n_items() == len(demo.FILES["Work"]))
+    b.select_all(); assert len(b.chosen()) == len(demo.FILES["Work"]) and win.count.get_label().startswith(f"{len(demo.FILES['Work'])} of ")
+    b.selection.select_item(1, True); b.selection.select_item(2, False)
+    m = MoveTo(b.chosen(), service, moved.append); assert m.get_title() == "Move 2 Items"
+    win.lookup_action("trash").activate(None); until(lambda: win.get_visible_dialog() is not None)
+    d = win.get_visible_dialog(); assert d.get_heading() == "Delete 2 items?"; calls = len(service.calls); d.emit("response", "delete")
+    until(lambda: [c for c in service.calls[calls:] if c[0] == "trash"].__len__() == 2)
+    assert [c[1][0] for c in service.calls[calls:] if c[0] == "trash"] == picked
+    win.show_menu(b.get_visible_child(), 5, 5)
+    win.view_buttons[view_before].set_active(True)
     # Properties
     p = Properties(File(demo.FILES[""][4]), None, service); p.present(win)
     facts = {t: r.get_subtitle() for t, r in p.rows.items()}

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from .auth import SignIn
 from .drive import Drive, Item, clean, split
-from .errors import ErrorKind, RcloneError
+from .errors import ErrorKind, RcloneError, explain
 from .firstsync import is_empty, listing, preview
 from . import selection as sel
 from .reminders import days_left, due, expired_key
@@ -286,6 +286,69 @@ class Core:
             self._transfer(self.base, src, str(there.parent), there.name, is_dir, "move")
         self.drive._index = None
         self.scheduler.changed()
+
+    def copy(self, src, dst):
+        """A copy of a file or folder, wherever each side is: here or only in iCloud."""
+        src, dst = clean(src), clean(dst)
+        here = self._local(src)
+        if here is not None and not os.path.lexists(here):
+            raise FileNotFoundError(split(src)[1])
+        is_dir = here.is_dir() if here else self.drive._stat(src).is_dir
+        if is_dir and _inside(dst, src):
+            raise ValueError("A folder can't be copied into itself.")
+        there = self._local(dst, is_dir)
+        if here and there:
+            (shutil.copytree if is_dir else shutil.copy2)(here, there)
+        elif here:
+            self.drive._require_free(dst)
+            self._transfer(str(here.parent), here.name, self.base, dst, is_dir, "copy")
+        elif there:
+            self._transfer(self.base, src, str(there.parent), there.name, is_dir, "copy")
+        else:
+            self.drive._require_free(dst)
+            self._transfer(self.base, src, self.base, dst, is_dir, "copy")
+        self.drive._index = None
+        self.scheduler.changed()
+
+    def _taken(self, folder):
+        local = self._local(folder, True)
+        if local:
+            return {n.casefold() for n in os.listdir(local)} if local.is_dir() else set()
+        return {raw["Name"].casefold() for raw in self.drive._raw(folder)}
+
+    @staticmethod
+    def _free_name(name, taken, is_dir):
+        """'o.txt' → 'o copy.txt', then 'o copy 2.txt', as Finder does."""
+        stem, dot, ext = (name, "", "") if is_dir or name.startswith(".") or "." not in name else name.rpartition(".")
+        for n in range(1, 10000):
+            new = f"{stem} copy{'' if n == 1 else f' {n}'}{dot}{ext}"
+            if new.casefold() not in taken:
+                return new
+        raise FileExistsError(name)
+
+    def paste(self, paths, folder, cut):
+        """Copy (or move, for cut) each item into folder. A name that's taken gets 'copy' added, so nothing
+        is ever replaced. One that fails doesn't stop the rest: {"done": n, "failed": [(name, why)]}."""
+        folder, paths = clean(folder), [clean(p) for p in paths]
+        if any(p and _inside(folder, p) for p in paths):
+            raise ValueError("A folder can't be put inside itself.")
+        taken, done, failed = self._taken(folder), 0, []
+        for path in paths:
+            parent, name = split(path)
+            if cut and parent == folder:
+                continue        # it's there already
+            try:
+                if name.casefold() in taken:
+                    local = self._local(path)
+                    is_dir = local.is_dir() if local and local.exists() else self.drive._stat(path).is_dir
+                    name = self._free_name(name, taken, is_dir)
+                target = f"{folder}/{name}".lstrip("/")
+                (self.move if cut else self.copy)(path, target)
+                taken.add(name.casefold())
+                done += 1
+            except (OSError, ValueError, RcloneError) as e:
+                failed.append((split(path)[1], explain(e)))
+        return {"done": done, "failed": failed}
 
     def trash(self, path, is_dir):
         path = clean(path)

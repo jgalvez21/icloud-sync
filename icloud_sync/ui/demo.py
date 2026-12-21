@@ -62,6 +62,7 @@ class DemoService:
                            "why": "iCloud sends a different size than it lists. This happens with some GarageBand, Pages and Keynote files."}]
                           if self.state["skipped"] else [],
                 "ignored": [{"path": "Old/Song.band", "name": "Song.band", "folder": "Old"}] if self.state.get("ignored") else []}
+    def do_paste(self, paths, folder, cut): return {"done": len(paths), "failed": []}
     def do_ignore(self, paths): self.push(skipped=[], ignored=1 + len(paths))
     def do_unignore(self, paths): self.push(ignored=0)
     def do_retry(self, paths): pass

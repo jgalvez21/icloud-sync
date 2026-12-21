@@ -71,12 +71,14 @@ class Properties(Adw.Dialog):
 
 
 class MoveTo(Adw.Dialog):
-    """Pick a folder in iCloud Drive, one level at a time, and move the file or folder there."""
+    """Pick a folder in iCloud Drive, one level at a time, and move the files or folders there."""
 
-    def __init__(self, file, service, move):
+    def __init__(self, files, service, move):
         """move(folder) does the move; folder is "" for the top of iCloud Drive."""
-        super().__init__(title=f"Move “{file.name}”", content_width=400, content_height=520)
-        self.file, self.service, self.move, self.folder = file, service, move, ""
+        files = files if isinstance(files, list) else [files]
+        title = f"Move “{files[0].name}”" if len(files) == 1 else f"Move {len(files)} Items"
+        super().__init__(title=title, content_width=400, content_height=520)
+        self.files, self.service, self.move, self.folder = files, service, move, ""
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.go(row.path))
         self.where = Gtk.Label(xalign=0, css_classes=["dim", "small"], ellipsize=1, margin_start=12, margin_end=12, margin_top=6)
@@ -96,13 +98,15 @@ class MoveTo(Adw.Dialog):
         view = Adw.ToolbarView(content=box)
         view.add_top_bar(header)
         self.set_child(view)
-        self.go(file.path.rpartition("/")[0])
+        self.go(files[0].path.rpartition("/")[0])
+
+    def _moving(self, path):
+        return any(f.is_dir and f.path == path for f in self.files)
 
     def _allowed(self, folder):
-        """Not where it already is, and a folder never into itself."""
-        current = self.file.path.rpartition("/")[0]
-        inside = self.file.is_dir and (folder == self.file.path or folder.startswith(self.file.path + "/"))
-        return folder != current and not inside
+        """Not where they all are already, and a folder never into itself."""
+        inside = any(f.is_dir and (folder == f.path or folder.startswith(f.path + "/")) for f in self.files)
+        return not inside and any(f.path.rpartition("/")[0] != folder for f in self.files)
 
     def go(self, folder):
         self.folder = folder
@@ -116,7 +120,7 @@ class MoveTo(Adw.Dialog):
             if folder != self.folder:
                 return
             for item in listing["items"]:
-                if item["is_dir"] and not (self.file.is_dir and item["path"] == self.file.path):
+                if item["is_dir"] and not self._moving(item["path"]):
                     row = Gtk.ListBoxRow()
                     line = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6)
                     line.append(Gtk.Image(icon_name="folder-symbolic"))

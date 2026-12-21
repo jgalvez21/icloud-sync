@@ -49,6 +49,31 @@ class CoreTest(RcloneCase):
         self.core.move("Work/New", "Other/New"); self.assertEqual((self.cloud / "Other/New/w2.txt").read_text(), "w")
         self.assertFalse((self.local / "New").exists())
 
+    def test_paste_copies_and_moves_many_without_overwriting(self):
+        self.setup_sync()
+        (self.cloud / "Other/Sub").mkdir(); (self.cloud / "Other/Sub/s.txt").write_text("s")
+        # copy: iCloud → synced folder (here), a folder too, and the same name twice gets "copy"
+        r = self.core.paste(["Other/o.txt", "Other/Sub"], "Work", cut=False)
+        self.assertEqual(r["failed"], []); self.assertEqual((self.local / "o.txt").read_text(), "o")
+        self.assertEqual((self.local / "Sub/s.txt").read_text(), "s"); self.assertTrue((self.cloud / "Other/o.txt").exists())
+        self.core.paste(["Work/o.txt"], "Work", cut=False); self.assertEqual((self.local / "o copy.txt").read_text(), "o")
+        self.core.paste(["Work/o.txt"], "Work", cut=False); self.assertTrue((self.local / "o copy 2.txt").exists())
+        # copy within iCloud, and here → iCloud
+        self.core.paste(["Other/Sub"], "", cut=False); self.assertEqual((self.cloud / "Sub/s.txt").read_text(), "s")
+        self.core.paste(["Work/w.txt"], "Other", cut=False); self.assertEqual((self.cloud / "Other/w.txt").read_text(), "w")
+        self.assertTrue((self.local / "w.txt").exists())
+        # cut: a move; pasting where it already is does nothing; a clash gets a new name, never overwrites
+        r = self.core.paste(["Work/o copy.txt", "Work/o copy 2.txt"], "Other", cut=True)
+        self.assertEqual(r["failed"], []); self.assertFalse((self.local / "o copy.txt").exists())
+        self.assertTrue((self.cloud / "Other/o copy.txt").exists() and (self.cloud / "Other/o copy 2.txt").exists())
+        self.core.paste(["Other/o.txt"], "Other", cut=True); self.assertEqual((self.cloud / "Other/o.txt").read_text(), "o")
+        (self.cloud / "o.txt").write_text("different"); self.core.paste(["Other/o.txt"], "", cut=True)
+        self.assertEqual(((self.cloud / "o.txt").read_text(), (self.cloud / "o copy.txt").read_text()), ("different", "o"))
+        # one failure doesn't stop the rest
+        r = self.core.paste(["Other/missing.txt", "Other/w.txt"], "Work/Sub", cut=False)
+        self.assertEqual([f[0] for f in r["failed"]], ["missing.txt"]); self.assertTrue((self.local / "Sub/w.txt").exists())
+        with self.assertRaises(ValueError): self.core.paste(["Other/Sub"], "Other/Sub", cut=False)
+
     def test_synced_folder_itself_is_protected(self):
         self.setup_sync()
         with self.assertRaises(ValueError): self.core.trash("Work", True)
