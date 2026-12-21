@@ -1,0 +1,318 @@
+"""The file area: icons, list and columns."""
+from datetime import datetime
+from pathlib import Path
+from .thumbnails import Pictures
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
+
+ICONS = Path(__file__).parent / "icons"
+KINDS = {"pdf": "pdf", **dict.fromkeys("jpg jpeg png gif webp heic heif svg bmp tif tiff".split(), "image"),
+         **dict.fromkeys("txt md rtf doc docx odt pages log csv".split(), "text"),
+         **dict.fromkeys("xls xlsx ods numbers".split(), "sheet"),
+         **dict.fromkeys("mp3 m4a wav flac ogg aac aiff".split(), "audio"),
+         **dict.fromkeys("mov mp4 mkv webm avi m4v".split(), "video"),
+         **dict.fromkeys("zip gz xz 7z rar tar bz2 dmg".split(), "archive")}
+STATUS = {name: (f"ics-{name}-symbolic", text) for name, text in (
+    ("synced", "Synced"), ("waiting", "Waiting"), ("syncing", "Syncing"), ("cloud", "In iCloud"), ("problem", "Can't sync"))}
+_textures = {}
+
+
+class File(GObject.Object):
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+
+    def __init__(self, data):
+        super().__init__()
+        self.data = data
+        self.path, self.name, self.is_dir = data["path"], data["name"], data["is_dir"]
+
+
+def update(store, items):
+    """Change only what's different, so scrolling, selection and thumbnails stay put."""
+    old = [store.get_item(n) for n in range(store.get_n_items())]
+    known = {f.path: f for f in old}
+    files = []
+    for data in items:
+        file = known.get(data["path"])
+        if file is None or file.is_dir != data["is_dir"]:
+            file = File(data)
+        elif file.data != data:
+            file.data = data
+            file.emit("changed")
+        files.append(file)
+    start = 0
+    while start < min(len(old), len(files)) and old[start] is files[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(files)) - start and old[-1 - end] is files[-1 - end]:
+        end += 1
+    if start + end < max(len(old), len(files)):
+        store.splice(start, len(old) - start - end, files[start:len(files) - end])
+
+
+def extension(name):
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def kind(file):
+    return "folder" if file.is_dir else KINDS.get(extension(file.name), "file")
+
+
+def texture(name):
+    if name not in _textures:
+        _textures[name] = Gdk.Texture.new_from_filename(str(ICONS / f"{name}.svg"))
+    return _textures[name]
+
+
+def when(iso):
+    t = datetime.fromisoformat(iso).astimezone()
+    days = (datetime.now().astimezone().date() - t.date()).days
+    return f"Today, {t:%H:%M}" if days == 0 else f"Yesterday, {t:%H:%M}" if days == 1 else f"{t.day} {t:%b %Y}"
+
+
+def size(file):
+    return "—" if file.is_dir else GLib.format_size(max(0, file.data["size"]))
+
+
+class Browser(Gtk.Stack):
+    """`actions` is the window: it opens, moves and uploads."""
+
+    def __init__(self, actions):
+        super().__init__(hexpand=True, vexpand=True)
+        self.add_css_class("files")
+        self.actions, self.folder, self.columns, self.place = actions, "", [], None
+        self.pictures = Pictures(actions.service, actions.local_path)
+        self.store = Gio.ListStore(item_type=File)
+        self.selection = Gtk.SingleSelection(model=self.store, autoselect=False, can_unselect=True)
+        self.selection.connect("notify::selected-item", lambda *_: actions.selection_changed())
+
+        grid = Gtk.GridView(factory=self._factory(self._tile, self._fill_tile),
+                            min_columns=2, max_columns=12)
+        grid.connect("activate", self._activated)
+        self._add(grid, "icons")
+
+        table = Gtk.ColumnView()
+        table.append_column(Gtk.ColumnViewColumn(title="Name", expand=True, resizable=True,
+                                                 factory=self._factory(self._row, self._fill_row)))
+        for title, text in (("Date modified", lambda f: when(f.data["modified"])), ("Size", size),
+                            ("Status", lambda f: STATUS[f.data["status"]][1])):
+            fill = lambda cell, file, text=text: cell.set_label(text(file))
+            table.append_column(Gtk.ColumnViewColumn(title=title, resizable=True, fixed_width=130,
+                                                     factory=self._factory(self._cell, fill)))
+        table.connect("activate", self._activated)
+        self._add(table, "list")
+
+        self.miller = Gtk.Box()
+        self._add(self.miller, "columns")
+        self._views = {"icons": grid, "list": table}
+        self.connect("notify::visible-child", self._view_changed)
+        self._view_changed()
+
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", self._files_dropped)
+        self.add_controller(drop)
+        menu = Gtk.GestureClick(button=3)
+        menu.connect("pressed", lambda _g, _n, x, y: actions.show_menu(self, x, y))
+        self.add_controller(menu)
+
+    def _view_changed(self, *_):
+        """Only the view on screen is filled in. Doing all three makes big folders slow to open."""
+        shown = self.get_visible_child_name()
+        for name, view in self._views.items():
+            model = self.selection if name == shown else None
+            if view.get_model() is not model:
+                view.set_model(model)
+        self._drop_columns(0)
+        if shown == "columns":
+            self._add_column([f.data for f in self.store], self.folder)
+
+    def _add(self, view, name):
+        self.add_named(self._scrolling(Gtk.ScrolledWindow(child=view, vexpand=True)), name)
+
+    def _scrolling(self, window):
+        window.get_vadjustment().connect("value-changed", lambda _: self.pictures.look())
+        window.connect("map", lambda _: self.pictures.look())
+        return window
+
+    def _activated(self, _view, position):
+        self.actions.open(self.store.get_item(position))
+
+    def _files_dropped(self, _target, files, _x, _y):
+        self.actions.upload([f.get_path() for f in files.get_files()], self.folder)
+        return True
+
+    def _factory(self, make, fill):
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, cell):
+            widget = make()
+            cell.set_child(widget)
+            self._connect_item(widget, cell)
+        factory.connect("setup", setup)
+
+        def bind(_factory, cell):
+            widget, file = cell.get_child(), cell.get_item()
+            fill(widget, file)
+            widget.watching = file, file.connect("changed", lambda _: fill(widget, file))
+
+        def unbind(_factory, cell):
+            widget = cell.get_child()
+            file, number = widget.watching
+            file.disconnect(number)
+            if isinstance(widget, Gtk.Box):
+                self.pictures.forget(widget.get_first_child())
+        factory.connect("bind", bind)
+        factory.connect("unbind", unbind)
+        return factory
+
+    def _connect_item(self, widget, cell):
+        def menu(gesture, _n, x, y):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            column = next((c for c in self.columns if c.owns(cell.get_item())), None)
+            in_columns = self.get_visible_child_name() == "columns"
+            (column.selection if column and in_columns else self.selection).set_selected(cell.get_position())
+            self.actions.show_menu(widget, x, y)
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", menu)
+        widget.add_controller(click)
+
+        drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+        drag.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(cell.get_item().path))
+        widget.add_controller(drag)
+
+        def dropped(_target, path, _x, _y):
+            self.actions.move_into(path, cell.get_item().path)
+            return True
+        drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        # get_drag() is only set for drags that started in this app.
+        drop.connect("accept", lambda _t, d: bool(cell.get_item() and cell.get_item().is_dir and d.get_drag()))
+        drop.connect("drop", dropped)
+        widget.add_controller(drop)
+
+    def _picture(self, image, file):
+        icon = texture(kind(file))
+        if kind(file) in ("image", "pdf"):
+            self.pictures.show(image, file, icon)
+        else:
+            image.set_from_paintable(icon)
+
+    def _tile(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, width_request=112,
+                      halign=Gtk.Align.CENTER, valign=Gtk.Align.START, css_classes=["tile"])
+        box.append(Gtk.Image(pixel_size=64, halign=Gtk.Align.CENTER, css_classes=["picture"]))
+        box.append(Gtk.Label(ellipsize=Pango.EllipsizeMode.MIDDLE, lines=2, wrap=True,
+                             wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=14,
+                             justify=Gtk.Justification.CENTER, halign=Gtk.Align.CENTER, css_classes=["name"]))
+        status = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER)
+        status.append(Gtk.Image(pixel_size=11))
+        status.append(Gtk.Label())
+        box.append(status)
+        return box
+
+    def _fill_tile(self, box, file):
+        picture = box.get_first_child()
+        name = picture.get_next_sibling()
+        status = name.get_next_sibling()
+        self._picture(picture, file)
+        name.set_label(file.name)
+        icon, text = STATUS[file.data["status"]]
+        status.get_first_child().set_from_icon_name(icon)
+        status.get_last_child().set_label(text)
+        status.set_css_classes(["dim", "small", "status-" + file.data["status"]])
+        box.set_tooltip_text(file.name)
+
+    def _row(self):
+        box = Gtk.Box(spacing=8)
+        box.append(Gtk.Image(pixel_size=20))
+        box.append(Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.MIDDLE))
+        return box
+
+    def _fill_row(self, box, file):
+        self._picture(box.get_first_child(), file)
+        box.get_last_child().set_label(file.name)
+        box.set_tooltip_text(STATUS[file.data["status"]][1])
+
+    def _cell(self):
+        return Gtk.Label(xalign=0, css_classes=["dim"])
+
+    def show_items(self, items, folder, place=None):
+        """place says which screen this is. Showing the same one again only updates what changed."""
+        again, self.place, self.folder = place is not None and place == self.place, place, folder
+        update(self.store, items)
+        if again:
+            if self.columns:
+                self.columns[0].show(items)
+            for column in self.columns[1:]:
+                self._refresh(column)
+            return
+        self.selection.set_selected(Gtk.INVALID_LIST_POSITION)
+        for page in self.get_pages():
+            page.get_child().get_vadjustment().set_value(0)
+        self._drop_columns(0)
+        if self.get_visible_child_name() == "columns":
+            self._add_column(items, folder)
+
+    def _refresh(self, column):
+        def loaded(listing):
+            if column in self.columns:
+                column.show(listing["items"])
+        self.actions.service.call("list", column.path, done=loaded)
+
+    def _drop_columns(self, count):
+        while len(self.columns) > count:
+            self.miller.remove(self.columns.pop().widget)
+
+    def _add_column(self, items, path):
+        column = Column(self, items, len(self.columns), path)
+        self.columns.append(column)
+        self.miller.append(column.widget)
+
+    def column_selected(self, column, file):
+        self._drop_columns(column.index + 1)
+        self.actions.selection_changed()
+        if not file or not file.is_dir:
+            return
+
+        def loaded(listing):
+            if listing and column in self.columns and column.selected() is file:
+                after = self.columns[column.index + 1:]
+                if after:
+                    after[0].show(listing["items"])
+                else:
+                    self._add_column(listing["items"], file.path)
+        if not self.actions.local_path(file):
+            self.actions.service.call("peek", file.path, done=loaded)
+        self.actions.service.call("list", file.path, done=loaded, failed=lambda m, _k: self.actions.toast(m))
+
+    def selected(self):
+        if self.get_visible_child_name() == "columns":
+            return next((c.selected() for c in reversed(self.columns) if c.selected()), None)
+        return self.selection.get_selected_item()
+
+
+class Column:
+    """One column of the columns view."""
+
+    def __init__(self, browser, items, index, path):
+        self.index, self.path, self.store = index, path, Gio.ListStore(item_type=File)
+        self.show(items)
+        self.selection = Gtk.SingleSelection(autoselect=False, can_unselect=True)
+        self.selection.set_model(self.store)    # after autoselect is off, or the first item starts out selected
+        self.selection.connect("notify::selected-item", lambda *_: browser.column_selected(self, self.selected()))
+
+        def activated(_view, position):
+            file = self.store.get_item(position)
+            if not file.is_dir:
+                browser.actions.open(file)
+        view = Gtk.ListView(model=self.selection, factory=browser._factory(browser._row, browser._fill_row))
+        view.connect("activate", activated)
+        self.widget = Gtk.ScrolledWindow(child=view, width_request=230, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                         css_classes=["miller", "miller-column"])
+        browser._scrolling(self.widget)
+
+    def show(self, items):
+        update(self.store, items)
+
+    def owns(self, file):
+        return file is not None and self.store.find(file)[0]
+
+    def selected(self):
+        return self.selection.get_selected_item()
