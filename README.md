@@ -36,6 +36,10 @@ python3 tests/run_all.py              # never contacts Apple; needs rclone 1.76.
 python3 -m icloud_sync.ui.app --demo  # try the window with sample files
 ```
 
+## Sponsor
+
+If iCloud Sync is useful to you, you can support it on [GitHub Sponsors](https://github.com/sponsors/jgalvez21). ♥
+
 ## License
 
 MIT. The package includes [rclone](https://rclone.org), also MIT. Not made by or connected with Apple; iCloud is a trademark of Apple Inc.
