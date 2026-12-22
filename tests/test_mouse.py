@@ -1,0 +1,67 @@
+"""The window with a simulated mouse, on a headless GNOME screen with its own D-Bus, apart from the desktop.
+Needs mutter and a dbus-daemon (on the system, or the one in the GNOME Flatpak runtime); skipped without them."""
+import glob, os, shutil, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+def find_dbus():
+    """A command that runs dbus-daemon: the system's, or the Flatpak runtime's with its own libraries."""
+    if shutil.which("dbus-daemon"):
+        return [shutil.which("dbus-daemon")]
+    for daemon in sorted(glob.glob("/var/lib/flatpak/runtime/org.gnome.Platform/x86_64/*/*/files/bin/dbus-daemon"), reverse=True):
+        files = Path(daemon).parent.parent
+        loader = files / "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+        if loader.exists():
+            return [str(loader), "--library-path", str(files / "lib/x86_64-linux-gnu"), daemon]
+    return None
+
+DBUS = find_dbus()
+
+@unittest.skipUnless(DBUS and shutil.which("mutter"), "needs mutter and dbus-daemon")
+class MouseTest(unittest.TestCase):
+    def run_scenario(self, scenario):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        runtime = Path(tmp, "run"); runtime.mkdir(mode=0o700)
+        conf = Path(tmp, "bus.conf"); sock = Path(tmp, "bus.sock")
+        conf.write_text(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path={sock}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+        env.update(XDG_RUNTIME_DIR=str(runtime), DBUS_SESSION_BUS_ADDRESS=f"unix:path={sock}", GTK_A11Y="none", GSETTINGS_BACKEND="memory",
+                   XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp, PYTHONPATH=str(ROOT))
+        procs = [subprocess.Popen([*DBUS, f"--config-file={conf}", "--nofork"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+        try:
+            for _ in range(50):
+                if sock.exists(): break
+                time.sleep(.1)
+            procs.append(subprocess.Popen(["mutter", "--headless", "--wayland", "--no-x11", "--virtual-monitor", "1200x800",
+                                           "--wayland-display", "wl-mouse"], env=env, stdout=subprocess.DEVNULL, stderr=open(Path(tmp, "mutter.log"), "w")))
+            for _ in range(50):
+                if (runtime / "wl-mouse").exists(): break
+                time.sleep(.2)
+            run = subprocess.run([sys.executable, str(ROOT / "tests/mouse_child.py"), tmp, scenario], capture_output=True, text=True,
+                                 timeout=60, env={**env, "WAYLAND_DISPLAY": "wl-mouse", "GDK_BACKEND": "wayland"})
+        finally:
+            for p in reversed(procs):
+                p.terminate(); p.wait()
+        said = "\n".join(l for l in run.stderr.splitlines() if l.strip() and "frame_timings" not in l)
+        self.assertEqual((run.returncode, said), (0, ""), said[-3000:])
+        lines = Path(tmp, f"{scenario}.log").read_text().splitlines()
+        shots = {l.split()[1]: l.split()[2:] for l in lines if l.startswith("shot ")}
+        calls = next(eval(l[6:]) for l in lines if l.startswith("calls "))
+        picked = next(eval(l[7:]) for l in lines if l.startswith("picked "))
+        return shots, calls, picked, Path(tmp)
+
+    def test_box_picks_what_it_touches_and_stays_visible(self):
+        shots, calls, picked, tmp = self.run_scenario("box")
+        self.assertEqual(picked, ["Work/Plan.docx", "Work/Report.pdf", "Work/Slides.key"])   # not the folder whose cell it starts in
+        self.assertEqual(shots["over"][1], "True")              # the box is drawn while dragging
+        self.assertLessEqual(int(shots["end"][2]), 6)            # the selection changes only as items are reached
+        self.assertEqual(calls, [])
+
+    def test_dragging_one_of_the_picked_moves_them_all(self):
+        shots, calls, picked, tmp = self.run_scenario("drag")
+        self.assertEqual(calls, [("paste", (["Work/Plan.docx", "Work/Report.pdf"], "Work/Clients", True))])
+        self.assertEqual(shots["over"][1], "False")             # dragging files draws no box

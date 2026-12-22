@@ -8,10 +8,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def run(name):
     try:
         p = subprocess.run([sys.executable, "-m", "unittest", f"tests.{name}"], cwd=ROOT,
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=240)
         return name, p.returncode, p.stderr + p.stdout
     except subprocess.TimeoutExpired:
-        return name, 1, "timed out after 120s"
+        return name, 1, "timed out after 240s"
 
 names = sys.argv[1:] or sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
 with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2) // 2))) as pool:

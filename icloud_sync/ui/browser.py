@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 from .thumbnails import Pictures
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
 
 ICONS = Path(__file__).parent / "icons"
 KINDS = {"pdf": "pdf", **dict.fromkeys("jpg jpeg png gif webp heic heif svg bmp tif tiff".split(), "image"),
@@ -81,16 +81,15 @@ class Browser(Gtk.Stack):
         self.actions, self.folder, self.columns, self.place = actions, "", [], None
         self.pictures = Pictures(actions.service, actions.local_path)
         self.store = Gio.ListStore(item_type=File)
-        # Click, Ctrl+click and Shift+click pick one or many, and dragging over empty space draws a box around them.
+        # Click, Ctrl+click and Shift+click pick one or many, and dragging from empty space draws a box (see _box_*).
         self.selection = Gtk.MultiSelection(model=self.store)
         self.selection.connect("selection-changed", lambda *_: actions.selection_changed())
 
-        grid = Gtk.GridView(factory=self._factory(self._tile, self._fill_tile),
-                            min_columns=2, max_columns=12, enable_rubberband=True)
+        grid = BoxedGrid(factory=self._factory(self._tile, self._fill_tile), min_columns=2, max_columns=12)
         grid.connect("activate", self._activated)
         self._add(grid, "icons")
 
-        table = Gtk.ColumnView(enable_rubberband=True)
+        table = BoxedTable()
         table.append_column(Gtk.ColumnViewColumn(title="Name", expand=True, resizable=True,
                                                  factory=self._factory(self._row, self._fill_row)))
         for title, text in (("Date modified", lambda f: when(f.data["modified"])), ("Size", size),
@@ -104,6 +103,14 @@ class Browser(Gtk.Stack):
         self.miller = Gtk.Box()
         self._add(self.miller, "columns")
         self._views = {"icons": grid, "list": table}
+        self._box = None
+        for view in self._views.values():
+            # Seen before the items (so in the capture phase): a press on empty space is ours, not the item around it.
+            drag = Gtk.GestureDrag(button=1, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+            drag.connect("drag-begin", lambda g, x, y, view=view: self._box_begin(view, x, y, g.get_current_event_state(), g))
+            drag.connect("drag-update", lambda g, dx, dy, view=view: self._box_update(view, *[a + b for a, b in zip(g.get_start_point()[1:], (dx, dy))]))
+            drag.connect("drag-end", lambda g, *_, view=view: self._box_end(view))
+            view.add_controller(drag)
         self.connect("notify::visible-child", self._view_changed)
         self._view_changed()
 
@@ -145,6 +152,7 @@ class Browser(Gtk.Stack):
 
         def setup(_factory, cell):
             widget = make()
+            widget.cell = cell
             cell.set_child(widget)
             self._connect_item(widget, cell)
         factory.connect("setup", setup)
@@ -304,9 +312,140 @@ class Browser(Gtk.Stack):
         chosen = self.chosen()
         return chosen if file in chosen else [file]
 
+    # --- the selection box, as in Finder: it starts on empty space (an item's icon or name drags the item
+    # instead) and picks what its icon or name touches, not the whole cell around it. Ctrl or Shift adds to
+    # what's picked; a plain click on empty space lets go of it.
+
+    def _box_begin(self, view, x, y, state=0, gesture=None):
+        if self._on_item(view, x, y):
+            if gesture:
+                gesture.set_state(Gtk.EventSequenceState.DENIED)      # the item's own dragging and clicking
+            return
+        if gesture:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)        # or the cell around the gap gets picked
+        view.grab_focus()                                             # so Ctrl+A, C and V still reach the files
+        adding = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+        if not adding:
+            self.selection.unselect_all()
+        self._box = {"start": (x, y + view.get_vadjustment().get_value()), "drawn": False,
+                     "base": self.selection.get_selection().copy() if adding else Gtk.Bitset.new_empty()}
+
+    def _box_update(self, view, x, y):
+        box = self._box
+        if not box:
+            return
+        scrolled = view.get_vadjustment().get_value()
+        sx, sy = box["start"][0], box["start"][1] - scrolled
+        if not box["drawn"] and abs(x - sx) + abs(y - sy) < 4:
+            return
+        box["drawn"] = True
+        rect = Graphene.Rect().init(min(sx, x), min(sy, y), abs(x - sx), abs(y - sy))
+        view.box = rect
+        view.queue_draw()
+        picked = box["base"].copy()
+        for position in self._touched(view, rect):
+            picked.add(position)
+        self.selection.set_selection(picked, Gtk.Bitset.new_range(0, self.store.get_n_items()))
+
+    def _box_end(self, view):
+        self._box, view.box = None, None
+        view.queue_draw()
+
+    def _touched(self, view, rect):
+        """Positions of the items on screen whose icon or name the box touches."""
+        found = []
+        for widget in _walk(view):
+            cell = getattr(widget, "cell", None)
+            if cell is None or not widget.get_mapped() or cell.get_item() is None:
+                continue
+            for part in _parts(widget):
+                ok, bounds = part.compute_bounds(view)
+                if ok and bounds.intersection(rect)[0]:
+                    found.append(cell.get_position())
+                    break
+        return found
+
+    @staticmethod
+    def _on_item(view, x, y):
+        """Over an item's icon or name, as in Finder: the gaps around them are empty space, so the selection
+        box can start there even in a full folder. The column titles count too: they never draw a box."""
+        widget = view.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while widget and widget is not view:
+            if widget.get_css_name() == "header":
+                return True
+            if widget.has_css_class("picture") or widget.has_css_class("name"):
+                return True
+            parent = widget.get_parent()
+            if parent and parent.has_css_class("file-row"):
+                if isinstance(widget, Gtk.Label):       # the name stretches across the row; only its text counts
+                    ok, spot = view.compute_point(widget, Graphene.Point().init(x, y))
+                    return ok and spot.x <= widget.get_layout().get_pixel_extents()[1].width + 6
+                return True
+            widget = parent
+        return False
+
     def select_all(self):
         if self.get_visible_child_name() != "columns":
             self.selection.select_all()
+
+
+def _walk(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from _walk(child)
+        child = child.get_next_sibling()
+
+
+def _parts(widget):
+    """The parts of an item that count as the item: a tile's icon and name, a row's icon and the text of its name."""
+    if widget.has_css_class("tile"):
+        return [w for w in _walk(widget) if w.has_css_class("picture") or w.has_css_class("name")]
+    if widget.has_css_class("file-row"):
+        icon, name = widget.get_first_child(), widget.get_last_child()
+        width = min(name.get_width(), name.get_layout().get_pixel_extents()[1].width + 6)   # its text, not the stretch
+        return [icon, _Slice(name, width)]
+    return []
+
+
+class _Slice:
+    """The left part of a widget, for hit testing."""
+    def __init__(self, widget, width):
+        self.widget, self.width = widget, width
+
+    def compute_bounds(self, target):
+        ok, bounds = self.widget.compute_bounds(target)
+        if ok:
+            bounds = Graphene.Rect().init(bounds.get_x(), bounds.get_y(), self.width, bounds.get_height())
+        return ok, bounds
+
+
+def _draw_box(view, snapshot):
+    if view.box is None:
+        return
+    accent = Adw.StyleManager.get_default().get_accent_color_rgba()
+    fill = Gdk.RGBA(); fill.red, fill.green, fill.blue, fill.alpha = accent.red, accent.green, accent.blue, .2
+    box = view.box
+    x, y, w, h = box.get_x(), box.get_y(), box.get_width(), box.get_height()
+    snapshot.append_color(fill, Graphene.Rect().init(x, y, w, h))
+    for edge in ((x, y, w, 1), (x, y + h - 1, w, 1), (x, y, 1, h), (x + w - 1, y, 1, h)):     # a thin outline
+        snapshot.append_color(accent, Graphene.Rect().init(*edge))
+
+
+class BoxedGrid(Gtk.GridView):
+    box = None
+
+    def do_snapshot(self, snapshot):
+        Gtk.GridView.do_snapshot(self, snapshot)
+        _draw_box(self, snapshot)
+
+
+class BoxedTable(Gtk.ColumnView):
+    box = None
+
+    def do_snapshot(self, snapshot):
+        Gtk.ColumnView.do_snapshot(self, snapshot)
+        _draw_box(self, snapshot)
 
 
 def drag_text(files):

@@ -1,5 +1,7 @@
 """The main window."""
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 from ..selection import covers
 from ..reminders import activity, ago, copying, fraction, next_check, progress_text
@@ -431,6 +433,39 @@ class Window(Adw.ApplicationWindow):
         method, args = {"folder": ("list", [self.path]), "search": ("search", [self.path]),
                         "recent": ("recent", []), "conflicts": ("conflict_items", [])}[self.mode]
         self.service.call(method, *args, done=done, failed=failed)
+        self._watch_folder()
+
+    # --- changes made elsewhere: in the Files app, a terminal, another program
+
+    _watched, _watch, _reload_soon = None, None, None
+
+    def _watch_folder(self):
+        """Keep an eye on the open folder on disk, so a change made in another app shows up here at once.
+        Changes in iCloud show up after each check for changes, when the folder is loaded again."""
+        here = None
+        if self.mode == "folder":
+            here = self.local_path(SimpleNamespace(path=self.path, is_dir=True))
+        if here == self._watched:
+            return
+        if self._watch:
+            self._watch.cancel()
+        self._watched, self._watch = here, None
+        if here and os.path.isdir(here):
+            try:
+                self._watch = Gio.File.new_for_path(here).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            except GLib.Error:
+                return
+            self._watch.connect("changed", self._disk_changed)
+
+    def _disk_changed(self, _monitor, _file, _other, event):
+        if event == Gio.FileMonitorEvent.ATTRIBUTE_CHANGED or self._reload_soon:
+            return
+        def reload():
+            self._reload_soon = None
+            if self.mode == "folder":
+                self.load(quiet=True)
+            return False
+        self._reload_soon = GLib.timeout_add(400, reload)      # a burst of changes reloads once
 
     def _loaded(self, listing):
         self.stale = listing["stale"]

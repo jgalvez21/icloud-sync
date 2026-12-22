@@ -1,8 +1,9 @@
 import sys, time
 from pathlib import Path
+import os
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk
 from PIL import Image
 from icloud_sync.ui import app as app_module, demo
 from icloud_sync.ui.preview import Preview
@@ -150,6 +151,37 @@ def checks(win):
     assert next(c for c in service.calls[calls:] if c[0] == "paste") == ("paste", (picked, "", True)) and not acts("paste")[0]  # a cut goes once
     win.go("recent", ""); assert not acts("paste")[0]
     win.go("folder", "Work"); until(lambda: b.store.get_n_items() == len(demo.FILES["Work"]))
+    grid = b._views["icons"]; b.selection.select_item(0, True); b.selection.select_item(1, False)
+    until(lambda: any(w.get_css_name() == "child" and w.get_width() for w in walk(grid)))
+    tile = next(w for w in walk(grid) if w.get_css_name() == "child" and w.get_width())
+    icon = next(w for w in walk(tile) if w.has_css_class("picture"))
+    ok, spot = icon.compute_point(grid, Graphene.Point().init(icon.get_width() / 2, icon.get_height() / 2))
+    ok, gap = tile.compute_point(grid, Graphene.Point().init(3, 3))             # a cell's corner, around the icon
+    assert b._on_item(grid, spot.x, spot.y) and not b._on_item(grid, gap.x, gap.y)
+    bottom = (20, grid.get_height() - 10); C, S = Gdk.ModifierType.CONTROL_MASK, Gdk.ModifierType.SHIFT_MASK
+    box = lambda a, z, state=0: (b._box_begin(grid, *a, state), b._box_update(grid, *z), b._box_end(grid))
+    b._box_begin(grid, spot.x, spot.y); assert len(b.chosen()) == 2 and b._box is None        # on an icon: drags, no box
+    box(bottom, bottom, S); assert len(b.chosen()) == 2                                       # Ctrl or Shift keeps them
+    box(bottom, bottom, C); assert len(b.chosen()) == 2
+    box(bottom, bottom); assert b.chosen() == [] and win.count.get_label().startswith(f"{len(demo.FILES['Work'])} items")
+    # the box picks what its icons or names touch, not the cells around them
+    tiles = sorted((w for w in walk(grid) if w.has_css_class("tile") and w.get_mapped() and w.cell.get_item()), key=lambda w: w.cell.get_position())
+    icon1 = next(w for w in walk(tiles[1]) if w.has_css_class("picture")); ok, r1 = icon1.compute_bounds(grid)
+    ok, cell1 = tiles[1].get_parent().compute_bounds(grid)
+    assert cell1.get_x() < r1.get_x() - 4                                                     # there is a gap to start in
+    box((cell1.get_x() + 2, r1.get_y() + 5), (r1.get_x() + 5, r1.get_y() + 10))
+    assert [f.path for f in b.chosen()] == [tiles[1].cell.get_item().path]                   # only the icon it reaches
+    box((cell1.get_x() + 2, r1.get_y() + 5), (cell1.get_x() + 3, r1.get_y() + 10)); assert b.chosen() == []  # just the gap
+    b.selection.select_item(0, True); box((cell1.get_x() + 2, r1.get_y() + 5), (r1.get_x() + 5, r1.get_y() + 10), C)
+    assert len(b.chosen()) == 2 and grid.box is None and b._box is None
+    win.view_buttons["list"].set_active(True); table = b._views["list"]
+    until(lambda: any(w.has_css_class("file-row") and w.get_width() for w in walk(table)))
+    row = next(w for w in walk(table) if w.has_css_class("file-row") and w.get_width()); name = row.get_last_child()
+    text = name.get_layout().get_pixel_extents()[1].width
+    ok, on = name.compute_point(table, Graphene.Point().init(min(text, 10), name.get_height() / 2))
+    ok, off = name.compute_point(table, Graphene.Point().init(text + 30, name.get_height() / 2))
+    assert name.get_width() > text + 40 and b._on_item(table, on.x, on.y) and not b._on_item(table, off.x, off.y)
+    win.view_buttons["icons"].set_active(True)
     b.select_all(); assert len(b.chosen()) == len(demo.FILES["Work"]) and win.count.get_label().startswith(f"{len(demo.FILES['Work'])} of ")
     b.selection.select_item(1, True); b.selection.select_item(2, False)
     m = MoveTo(b.chosen(), service, moved.append); assert m.get_title() == "Move 2 Items"
@@ -205,6 +237,14 @@ def checks(win):
     next(w for w in walk(sk.get_child()) if isinstance(w, Gtk.Button) and w.get_label() == "Sync Again").emit("clicked")
     until(lambda: "No files are being left out." in titles()); assert not row.get_visible(); sk.close()
     service.push(skipped=["Slides.key"], ignored=1)
+    # a change made in another app (the Files app, a terminal) shows up at once in the open folder
+    import tempfile; disk = tempfile.mkdtemp()
+    service.push(sync_path="", local_path=disk, selection=None); win.go("folder", ""); until(lambda: win._watched == disk)
+    calls = len(service.calls); open(os.path.join(disk, "from Files.txt"), "w").close()
+    until(lambda: ("list", ("",)) in service.calls[calls:]); pause(.6)
+    assert [c for c in service.calls[calls:] if c[0] == "list"] == [("list", ("",))]   # once for a burst
+    win.go("recent", ""); assert win._watched is None and win._watch is None
+    service.push(sync_path="Work", local_path="/home/you/Work"); win.go("folder", "")
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]

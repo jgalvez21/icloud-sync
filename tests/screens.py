@@ -3,7 +3,7 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview skipped many about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview skipped many box about".split()
 
 THEMED = ("dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
@@ -70,6 +70,11 @@ def child(name, out):
             win.browser.selection.select_item(1, True); win.browser.selection.select_item(2, False)
             win.browser.selection.select_item(4, False); yield
             win.show_menu(win.browser.get_visible_child(), 330, 230); yield; yield
+        if name == "box":
+            win.go("folder", "Work")
+            for _ in range(8): yield
+            grid = win.browser._views["icons"]
+            win.browser._box_begin(grid, 120, 20); win.browser._box_update(grid, 470, 120); yield; yield; yield; yield
         if name == "skipped":
             yield; win.show_screen("skipped"); yield; yield
         if name == "openwith":
