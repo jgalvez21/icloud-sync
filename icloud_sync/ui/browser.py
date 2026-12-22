@@ -1,6 +1,7 @@
 """The file area: icons, list and columns."""
 from datetime import datetime
 from pathlib import Path
+from . import dragout
 from .thumbnails import Pictures
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
 
@@ -197,13 +198,22 @@ class Browser(Gtk.Stack):
         def prepare(source, _x, _y):
             file = cell.get_item()
             source.set_icon(texture(kind(file)), 16, 16)
-            return Gdk.ContentProvider.new_for_value(drag_text(self.dragging(file)))
+            what, self._copies = dragout.provider(self.dragging(file), self.actions.local_path, self.actions.drag_failed)
+            return what
+
+        def cancelled(_source, _drag, why):
+            if self._copies:
+                self._copies.drop()
+            if why == Gdk.DragCancelReason.NO_TARGET and cell.get_item():
+                self.actions.not_dropped(self.dragging(cell.get_item()))
+            return False
         drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
         drag.connect("prepare", prepare)
+        drag.connect("drag-cancel", cancelled)
         widget.add_controller(drag)
 
-        def dropped(target, text, _x, _y):
-            self.actions.move_into(dragged(text), cell.get_item().path, copy=wants_copy(target))
+        def dropped(target, items, _x, _y):
+            self.actions.move_into(items.paths, cell.get_item().path, copy=wants_copy(target))
             return True
         a_folder = lambda: cell.get_item() and cell.get_item().is_dir
         widget.add_controller(drop_target(a_folder, dropped))
@@ -459,14 +469,6 @@ class BoxedTable(Gtk.ColumnView):
         _draw_box(self, snapshot)
 
 
-def drag_text(files):
-    return "\n".join(f.path for f in files)
-
-
-def dragged(text):
-    return [p for p in text.split("\n") if p]
-
-
 def wants_copy(target):
     """Ctrl while dropping copies instead of moving."""
     drop = target.get_current_drop()
@@ -475,7 +477,7 @@ def wants_copy(target):
 
 def drop_target(allowed, dropped):
     """A place to drop items dragged from this window. It lights up while they're over it."""
-    drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
+    drop = Gtk.DropTarget.new(dragout.Items, Gdk.DragAction.MOVE | Gdk.DragAction.COPY)
     # get_drag() is only set for drags that started in this app.
     drop.connect("accept", lambda _t, d: bool(d.get_drag() and allowed()))
     moving = lambda t, *_: Gdk.DragAction.COPY if t.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK else Gdk.DragAction.MOVE

@@ -6,7 +6,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from ..selection import covers
 from ..reminders import activity, ago, copying, fraction, next_check, progress_text
 from .about import About
-from . import opener
+from . import dragout, opener
 from .filedialogs import MoveTo, Properties
 from .openwith import OpenWith
 from .preview import Preview
@@ -14,7 +14,7 @@ from .progress import SyncButton
 from .setup import Setup
 from .signin import SignIn
 from .skipped import Skipped
-from .browser import Browser, dragged, drop_target, files_target, texture, wants_copy
+from .browser import Browser, drop_target, files_target, texture, wants_copy
 
 PLACES = [("iCloud", None), ("iCloud Drive", "ics-drive-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
@@ -56,6 +56,7 @@ class Window(Adw.ApplicationWindow):
         self.set_content(self.toasts)
         self.pages.add_named(Adw.Spinner(), "loading")
         self._build_explorer()
+        self.get_clipboard().connect_object("changed", Window._clipboard_changed, self)
         self.start = Adw.ToolbarView()
         self.start.add_top_bar(Adw.HeaderBar(decoration_layout=BUTTONS, show_title=False))
         self.pages.add_named(self.start, "start")
@@ -97,7 +98,7 @@ class Window(Adw.ApplicationWindow):
             if name in ("iCloud Drive", "Synced files"):      # drop here to move to the top of that place
                 place = (lambda: "") if name == "iCloud Drive" else (lambda: self.status["sync_path"])
                 row.add_controller(drop_target(lambda place=place: place() is not None and self.status.get("local_path"),
-                    lambda t, text, _x, _y, place=place: self.move_into(dragged(text), place(), copy=wants_copy(t)) or True))
+                    lambda t, items, _x, _y, place=place: self.move_into(items.paths, place(), copy=wants_copy(t)) or True))
                 row.add_controller(files_target(lambda place=place: self.status and place() is not None,
                                                 lambda paths, place=place: self.upload(paths, place())))
             self.rows[name] = row
@@ -175,6 +176,12 @@ class Window(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.browser.add_controller(keys)
+        # Copy and paste work wherever the keyboard is: after opening a folder it's on a button, and an empty folder has no list.
+        everywhere = Gtk.EventControllerKey()
+        everywhere.connect("key-pressed", lambda c, key, code, state: bool(
+            state & Gdk.ModifierType.CONTROL_MASK and Gdk.keyval_to_lower(key) in (Gdk.KEY_c, Gdk.KEY_x, Gdk.KEY_v, Gdk.KEY_a)
+            and main.get_mapped() and not self.get_visible_dialog() and self._key(c, key, code, state)))
+        self.add_controller(everywhere)
         return main
 
     def _view_chosen(self, view, name):
@@ -285,6 +292,15 @@ class Window(Adw.ApplicationWindow):
         if chosen is not None and not covers(chosen, file.path, file.is_dir):
             return None
         return str(Path(self.status["local_path"], file.path[len(root):].lstrip("/")))
+
+    def drag_failed(self, error):
+        self.toast(f"Couldn't copy what you dragged: {error.strerror or error}")
+
+    def not_dropped(self, files):
+        """A drag to another app that wasn't taken: say so if it's because the item isn't on this computer."""
+        away = [f for f in files if not (self.local_path(f) and Path(self.local_path(f)).exists())]
+        if away:
+            self.toast(f"“{away[0].name}” is only in iCloud. Right-click it to save a copy on this computer.")
 
     def open_recovered(self):
         folder = self.status and self.status.get("recovered")
@@ -539,7 +555,7 @@ class Window(Adw.ApplicationWindow):
             self._show_footer()
         paste = self.lookup_action("paste")
         if paste:
-            paste.set_enabled(bool(self.clip) and getattr(self, "mode", "") == "folder")
+            paste.set_enabled(self._can_paste() and getattr(self, "mode", "") == "folder")
 
     # --- working with files
 
@@ -652,11 +668,26 @@ class Window(Adw.ApplicationWindow):
         self.toast(f"{'Moving' if cut else 'Copying'} {len(paths)} item{'s' * (len(paths) != 1)}…")
         self.service.call("paste", paths, folder, cut, done=done, failed=self._warn)
 
-    # --- copy, cut and paste
+    # --- copy, cut and paste, also to and from other apps
 
-    clip = None     # ([paths], cut)
+    clip = None     # ([paths], cut), while what was copied here is still the last thing copied anywhere
+
+    def _clipboard_changed(self, *_):
+        if not self.get_clipboard().is_local():
+            self.clip = None
+        self.selection_changed()
+
+    def _can_paste(self):
+        return bool(self.clip) or self._files_copied_elsewhere()
+
+    def _files_copied_elsewhere(self):
+        clipboard = self.get_clipboard()
+        return not clipboard.is_local() and clipboard.get_formats().union_deserialize_gtypes().contain_gtype(Gdk.FileList)
 
     def clip_files(self, files, cut):
+        content, _ = dragout.provider(files, self.local_path, self.drag_failed)
+        moving = cut and dragout.movable([f for f in files if self._may_leave(f)], self.local_path)
+        self.get_clipboard().set_content(Gdk.ContentProvider.new_union([content, moving]) if moving else content)
         self.clip = ([f.path for f in files], cut)
         count = len(files)
         what = f"“{files[0].name}”" if count == 1 else f"{count} items"
@@ -664,13 +695,58 @@ class Window(Adw.ApplicationWindow):
         self.selection_changed()
 
     def paste(self):
-        if not self.clip or self.mode != "folder":
+        if self.mode != "folder":
             return
+        if not self.clip:
+            return self._paste_from_elsewhere(self.path)
         paths, cut = self.clip
         if cut:
             self.clip = None        # a cut is pasted once, like in Finder
+            self.get_clipboard().set_content(None)
             self.selection_changed()
         self.move_into(paths, self.path, copy=not cut)
+
+    def _may_leave(self, file):
+        """The synced folder, and the folders picked to be kept here, can't be moved away: that would delete them everywhere."""
+        chosen = self.status.get("selection")
+        return file.path not in ("", self.status["sync_path"]) and not (chosen and file.path in chosen["folders"])
+
+    def _paste_from_elsewhere(self, folder):
+        """Files copied in another app, such as Ubuntu's Files, are added here. If they were cut there, the originals
+        go to the Trash once they're safely here."""
+        if not self._files_copied_elsewhere():
+            return
+        clipboard = self.get_clipboard()
+        if not clipboard.get_formats().contain_mime_type(dragout.CLIPPED):
+            return self._add_copied(folder, False)
+
+        def opened(clipboard, result):
+            try:
+                stream, _kind = clipboard.read_finish(result)
+            except GLib.Error:
+                return self._add_copied(folder, False)
+            stream.read_bytes_async(16, GLib.PRIORITY_DEFAULT, None, first, None)
+
+        def first(stream, result, _data):
+            try:
+                cut = dragout.was_cut(stream.read_bytes_finish(result).get_data().decode(errors="replace"))
+            except GLib.Error:
+                cut = False
+            stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
+            self._add_copied(folder, cut)
+        clipboard.read_async([dragout.CLIPPED], GLib.PRIORITY_DEFAULT, None, opened)
+
+    def _add_copied(self, folder, cut):
+
+        def read(clipboard, result):
+            try:
+                files = clipboard.read_value_finish(result).get_files()
+            except GLib.Error as e:
+                return self.toast(f"Couldn't paste: {e.message}")
+            self.upload([f.get_path() for f in files], folder, cut)
+            if cut:
+                clipboard.set_content(None)         # a cut is pasted once
+        self.get_clipboard().read_value_async(Gdk.FileList, GLib.PRIORITY_DEFAULT, None, read)
 
     def move_to(self, files):
         MoveTo(files, self.service, lambda folder: self.move_into([f.path for f in files], folder)).present(self)
@@ -678,24 +754,37 @@ class Window(Adw.ApplicationWindow):
     def properties(self, file):
         Properties(file, self.local_path(file), self.service).present(self)
 
-    def upload(self, paths, folder):
+    def upload(self, paths, folder, cut=False):
         """One at a time, so adding many files doesn't hold up everything else."""
         idle = not self._uploads
-        self._uploads += [(path, folder) for path in filter(None, paths)]
+        self._uploads += [(path, folder, cut) for path in filter(None, paths)]
         if idle:
             self._next_upload()
 
     def _next_upload(self):
         if not self._uploads:
             return
-        path, folder = self._uploads[0]
+        path, folder, cut = self._uploads[0]
 
         def finished(text):
             self.toast(text)
             self._uploads.pop(0)
             self.load(quiet=True)
             self._next_upload()
-        self.service.call("upload", path, folder, done=lambda _: finished(f"Added {Path(path).name}"),
+
+        def added(_):
+            name = Path(path).name
+            if not cut:
+                return finished(f"Added {name}")
+
+            def trashed(file, result):
+                try:
+                    file.trash_finish(result)
+                    finished(f"Moved {name} here")
+                except GLib.Error:
+                    finished(f"Added {name}. The original couldn't be moved to the Trash, so it's still there.")
+            Gio.File.new_for_path(path).trash_async(GLib.PRIORITY_DEFAULT, None, trashed)
+        self.service.call("upload", path, folder, done=added,
                           failed=lambda message, _kind: finished(message))
 
     def add_files(self):
@@ -755,7 +844,7 @@ class Window(Adw.ApplicationWindow):
                       [("Rename", "rename", "F2"), ("Move to…", "move-to"), ("Save a copy", "save-copy")],
                       [*self._keep_entry(chosen[0]), ("Properties", "properties", "<Ctrl>i")], [("Move to Trash", "trash", "Delete")]]
         else:
-            paste = [("Paste", "paste", "<Ctrl>v")] if self.clip and self.mode == "folder" else []
+            paste = [("Paste", "paste", "<Ctrl>v")] if self._can_paste() and self.mode == "folder" else []
             groups = [[("New folder", "new-folder"), ("Add files", "add-files")], paste,
                       [("Select All", "select-all", "<Ctrl>a"), ("Refresh", "refresh")]]
         for group in filter(None, groups):

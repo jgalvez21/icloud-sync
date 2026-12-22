@@ -24,6 +24,7 @@ The top-bar icon needs AppIndicator support, which Ubuntu includes.
 ## Good to know
 
 - This is a young project. Keep a backup of anything important.
+- To move files, do it inside iCloud Sync. Dragging to or from Ubuntu's Files copies; only Ctrl+X, then Ctrl+V, moves. Dragging something out of the synced folder in Files itself can move it, which removes it from iCloud on every device.
 - Editing one file on two computers within a few minutes can keep only one version. The other is in Recently Deleted on iCloud.com, or under **⋮ → Replaced and older versions**.
 - A sync lists every folder in iCloud Drive, so large drives are checked less often, to go easy on Apple's servers.
 - rclone doesn't support accounts with Advanced Data Protection or security keys.

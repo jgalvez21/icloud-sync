@@ -10,7 +10,11 @@ from icloud_sync.ui.window import Window
 OUT, SCENARIO = sys.argv[1], sys.argv[2]
 demo.FILES["Work/Clients"] = []
 demo.FILES["Work"] = demo.FILES["Work"] + [demo.item(f"Work/Note {i}.txt", 900 + i) for i in range(14)]
-service = demo.DemoService()
+drive = os.path.join(OUT, "drive")
+if SCENARIO in ("out", "clipboard", "cut"):
+    os.makedirs(os.path.join(drive, "Clients", "Inside"))
+    for name in ("Plan.docx", "Report.pdf", "Clients/Inside/deep é.txt"): open(os.path.join(drive, name), "w").write(name)
+service = demo.DemoService(**(dict(local_path=drive) if SCENARIO in ("out", "clipboard", "cut") else {}))
 app = Adw.Application(application_id="io.github.icloudsync.Mouse", flags=Gio.ApplicationFlags.NON_UNIQUE)
 log = open(os.path.join(OUT, f"{SCENARIO}.log"), "w")
 say = lambda *a: print(*a, file=log, flush=True)
@@ -79,6 +83,58 @@ def from_another_app():
         say("source said", name, [l for l in open(out).read().split("\n") if l and not l.startswith("at ")])
     GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("upload", "move", "paste")]), app.quit()))
 
+def key(code, down):
+    remote(session, "NotifyKeyboardKeycode", GLib.Variant("(ub)", (code, down)))
+def ctrl(code):
+    key(29, True); time.sleep(.05); key(code, True); time.sleep(.05); key(code, False); key(29, False); time.sleep(.5)
+def click(x, y):
+    goto(x, y); time.sleep(.15); button(True); time.sleep(.05); button(False); time.sleep(.6)
+
+def copy_and_paste():
+    """Between this app and a second one, both ways, then within this one from a folder that was just opened."""
+    copy, paste = 46, 47
+    folder = os.path.join(OUT, "desktop"); os.makedirs(folder); out = os.path.join(OUT, "sink.txt")
+    mine = os.path.join(OUT, "One é.txt"); open(mine, "w").close()
+    sink = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "drop_sink.py"), folder, mine], stdout=open(out, "w"))
+    while "ready" not in open(out).read(): time.sleep(.1)
+    time.sleep(1); ours, theirs = (900, 650), (1800, 400)
+    enabled = lambda: win.lookup_action("paste").get_enabled()
+    before = enabled()
+    if SCENARIO == "cut":
+        cut = 45
+        click(*theirs); ctrl(cut); there = os.path.exists(mine); click(*ours); ctrl(paste); time.sleep(.8)
+        GLib.idle_add(lambda: win.browser.selection.select_item(1, True) and False); time.sleep(.4); ctrl(cut)
+        say("before pasting", [there, sorted(os.listdir(drive))])
+        click(*theirs); ctrl(paste); time.sleep(.8); sink.terminate(); sink.wait()
+        return GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("upload", "move", "paste", "trash")]), app.quit()))
+    click(*theirs); ctrl(copy); click(*ours); say("offered", [before, enabled()])
+    GLib.idle_add(lambda: win.go("folder", "Work/Clients") and False); time.sleep(.8); ctrl(paste)         # an empty folder
+    GLib.idle_add(lambda: win.go("folder", "Work") and False); time.sleep(.8)
+    GLib.idle_add(lambda: [win.browser.selection.select_item(p, p == 0) for p in (0, 1, 2)] and False); time.sleep(.4); ctrl(copy)
+    click(*theirs); ctrl(paste); time.sleep(.8)
+    click(*ours); GLib.idle_add(lambda: win.go("folder", "Family") and False); time.sleep(.8); ctrl(paste)
+    sink.terminate(); sink.wait()
+    GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("upload", "move", "paste", "trash")]), app.quit()))
+
+def to_another_app():
+    """Drag a picked pair of files, then a folder, onto a second app."""
+    folder = os.path.join(OUT, "desktop"); os.makedirs(folder); out = os.path.join(OUT, "sink.txt")
+    sink = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "drop_sink.py"), folder], stdout=open(out, "w"))
+    while "ready" not in open(out).read(): time.sleep(.1)
+    time.sleep(1); end = (1800, 400)          # on the second screen: a click would raise our window over it
+    pictures = lambda: [w for w in walk(win.browser._views["icons"]) if w.has_css_class("picture") and w.get_mapped()]
+    def middle(w):
+        p = w.compute_point(win, Graphene.Point().init(30, 30))[1]; return p.x, p.y
+    for number, pick in ((2, (1, 2)), (0, (0,))):
+        GLib.idle_add(lambda: [win.browser.selection.select_item(p, i == 0) for i, p in enumerate(pick)] and False); time.sleep(.4)
+        start = middle(pictures()[number]); goto(*start); time.sleep(.2); button(True); time.sleep(.2)
+        for i in range(1, 21):
+            goto(start[0] + (end[0] - start[0]) * i / 20, start[1] + (end[1] - start[1]) * i / 20); time.sleep(.02)
+        time.sleep(.4); button(False); time.sleep(1.2)
+    sink.terminate(); sink.wait()
+    say("sink said", open(out).read().split("\n"))
+    GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("upload", "move", "paste", "trash")]), app.quit()))
+
 def closeup(name):
     """The window buttons ten times as big, for looking at."""
     def do():
@@ -125,6 +181,12 @@ def activate(_app):
             spots = {n: at(w, w.get_width() / 2, w.get_height() / 2) for w in walk(win) if isinstance(w, Gtk.Button) and w.get_mapped()
                      and w.get_ancestor(Gtk.WindowControls) for n in ("minimize", "maximize", "close") if w.has_css_class(n)}
             threading.Thread(target=press_buttons, args=(spots,), daemon=True).start()
+            return False
+        if SCENARIO == "out":
+            threading.Thread(target=to_another_app, daemon=True).start()
+            return False
+        if SCENARIO in ("clipboard", "cut"):
+            threading.Thread(target=copy_and_paste, daemon=True).start()
             return False
         if SCENARIO == "files":
             threading.Thread(target=from_another_app, daemon=True).start()

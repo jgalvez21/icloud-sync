@@ -241,11 +241,20 @@ class Core:
     def upload(self, src, folder):
         src, folder = Path(src), clean(folder)
         local = self._local(folder, True)
+        self._not_into_itself(src, local)
         if not local:
             return self.drive.upload(src, folder)
         _free(local / src.name)
         self._transfer(str(src.parent), src.name, str(local), src.name, src.is_dir(), "copy")
         self.scheduler.changed()
+
+    def _not_into_itself(self, src, local):
+        """rclone would copy the copies too, over and over, and all of it would go up to iCloud."""
+        real = src.resolve()
+        if local and local.resolve().is_relative_to(real):
+            raise ValueError("A folder can't go inside itself.")
+        if self.settings["sync_path"] is not None and Path(self.settings["local_path"]).resolve().is_relative_to(real):
+            raise ValueError(f"“{src.name}” has your synced iCloud files in it, so it can't be added to iCloud.")
 
     def _transfer(self, src_fs, src, dst_fs, dst, is_dir, verb):
         def join(fs, path):

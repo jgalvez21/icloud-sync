@@ -128,13 +128,12 @@ def checks(win):
     assert not m.here.get_sensitive() and m.list.get_row_at_index(0) is None      # its only neighbour would be itself; m.go(""); assert m.here.get_sensitive(); m.close()
     calls = len(service.calls); win.move_into("Work/Clients", ""); assert service.calls[calls] == ("move", ("Work/Clients", "Clients"))
     # many at once: Ctrl/Shift+click, Copy/Cut/Paste, dragging a group, Move to… and Delete for all of them
-    from icloud_sync.ui.browser import drag_text, dragged
     view_before = b.get_visible_child_name(); win.view_buttons["icons"].set_active(True); win.go("folder", "Work"); until(lambda: b.store.get_n_items() == len(demo.FILES["Work"]))
     acts = lambda *n: [win.lookup_action(x).get_enabled() for x in n]
     b.selection.select_item(1, True); b.selection.select_item(2, False)
     picked = [f.path for f in b.chosen()]; assert picked == [demo.FILES["Work"][1]["path"], demo.FILES["Work"][2]["path"]]
     assert acts("copy", "cut", "move-to", "trash") == [True] * 4 and acts("rename", "open", "properties") == [False] * 3
-    assert dragged(drag_text(b.dragging(b.store.get_item(1)))) == picked              # dragging one of them takes both
+    assert [f.path for f in b.dragging(b.store.get_item(1))] == picked              # dragging one of them takes both
     assert [f.path for f in b.dragging(b.store.get_item(0))] == ["Work/Clients"]       # any other goes alone
     calls = len(service.calls); win.move_into(picked, "Work/Clients"); until(lambda: any(c[0] == "paste" for c in service.calls[calls:]))
     assert next(c for c in service.calls[calls:] if c[0] == "paste") == ("paste", (picked, "Work/Clients", True))

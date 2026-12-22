@@ -1,10 +1,11 @@
 """Starts the window."""
-import sys
+import sys, threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from . import dragout
 
 APP_ID = "io.github.icloudsync.App"
 
@@ -34,6 +35,7 @@ class App(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         load_style()
+        threading.Thread(target=dragout.tidy, daemon=True).start()
 
     def do_command_line(self, line):
         options = line.get_options_dict().end().unpack()

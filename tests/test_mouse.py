@@ -30,13 +30,13 @@ class MouseTest(unittest.TestCase):
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
         env.update(XDG_RUNTIME_DIR=str(runtime), DBUS_SESSION_BUS_ADDRESS=f"unix:path={sock}", GTK_A11Y="none", GSETTINGS_BACKEND="memory",
-                   XDG_CONFIG_HOME=os.environ.get("MOUSE_CONFIG", tmp), XDG_CACHE_HOME=tmp, PYTHONPATH=str(ROOT))
+                   XDG_CONFIG_HOME=os.environ.get("MOUSE_CONFIG", tmp), XDG_CACHE_HOME=tmp, HOME=tmp, XDG_DATA_HOME=str(Path(tmp, "data")), PYTHONPATH=str(ROOT))
         procs = [subprocess.Popen([*DBUS, f"--config-file={conf}", "--nofork"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
         try:
             for _ in range(50):
                 if sock.exists(): break
                 time.sleep(.1)
-            procs.append(subprocess.Popen(["mutter", "--headless", "--wayland", "--no-x11", "--virtual-monitor", "1200x800",
+            procs.append(subprocess.Popen(["mutter", "--headless", "--wayland", "--no-x11", *["--virtual-monitor", "1200x800"] * (2 if scenario in ("out", "clipboard", "cut") else 1),
                                            "--wayland-display", "wl-mouse"], env=env, stdout=subprocess.DEVNULL, stderr=open(Path(tmp, "mutter.log"), "w")))
             for _ in range(50):
                 if (runtime / "wl-mouse").exists(): break
@@ -49,11 +49,11 @@ class MouseTest(unittest.TestCase):
         said = "\n".join(l for l in run.stderr.splitlines() if l.strip() and "frame_timings" not in l)
         self.assertEqual((run.returncode, said), (0, ""), said[-3000:])
         lines = Path(tmp, f"{scenario}.log").read_text().splitlines()
-        if scenario == "files":
+        if scenario in ("files", "out", "clipboard", "cut"):
             if os.environ.get("MOUSE_SHOTS"):
                 print("\n".join(lines))
                 for picture in Path(tmp).glob("in-*.png"): shutil.copy(picture, os.environ["MOUSE_SHOTS"])
-            return next(eval(l[6:]) for l in lines if l.startswith("calls ")), tmp
+            return next(eval(l[6:]) for l in lines if l.startswith("calls ")), Path(tmp)
         if scenario == "buttons":
             if os.environ.get("MOUSE_SHOTS"):       # a folder to keep the pictures in
                 for name in ("hover", "plain", "pointed"): shutil.copy(Path(tmp, name + ".png"), os.environ["MOUSE_SHOTS"])
@@ -85,3 +85,31 @@ class MouseTest(unittest.TestCase):
         calls, tmp = self.run_scenario("files")
         names = ("One.txt", "Two words é.txt")
         self.assertEqual(calls, [("upload", (f"{tmp}/{n}", folder)) for folder in ("Work", "Work/Clients", "Work/Clients", "") for n in names])
+
+    def test_dragging_out_gives_copies_and_leaves_the_originals(self):
+        calls, tmp = self.run_scenario("out")
+        inside = lambda folder: {str(p.relative_to(folder)): p.read_text() for p in folder.rglob("*") if p.is_file()}
+        files = {n: n for n in ("Plan.docx", "Report.pdf", "Clients/Inside/deep é.txt")}
+        self.assertEqual(inside(tmp / "desktop"), files)     # the files, not a .txt of their paths
+        self.assertEqual(inside(tmp / "drive"), files)       # though the other app moved what it got
+        self.assertEqual(calls, [])
+
+    def test_copy_and_paste_between_apps(self):
+        calls, tmp = self.run_scenario("clipboard")
+        inside = lambda folder: {str(p.relative_to(folder)): p.read_text() for p in folder.rglob("*") if p.is_file()}
+        files = {n: n for n in ("Plan.docx", "Report.pdf", "Clients/Inside/deep é.txt")}
+        self.assertIn("offered [False, True]", (tmp / "clipboard.log").read_text())
+        self.assertEqual(inside(tmp / "desktop"), files)
+        self.assertEqual(inside(tmp / "drive"), files)
+        self.assertEqual(calls, [("upload", (str(tmp / "One é.txt"), "Work/Clients")),
+                                 ("paste", (["Work/Clients", "Work/Plan.docx", "Work/Report.pdf"], "Family", False))])
+
+    def test_cut_and_paste_moves_between_apps(self):
+        calls, tmp = self.run_scenario("cut")
+        self.assertEqual(calls, [("upload", (str(tmp / "One é.txt"), "Work"))])
+        said = (tmp / "cut.log").read_text()
+        self.assertIn("before pasting [True, ['Clients', 'Plan.docx', 'Report.pdf']]", said)      # cutting alone moves nothing
+        self.assertFalse((tmp / "One é.txt").exists())
+        self.assertEqual([p.name for p in (tmp / "data/Trash/files").iterdir()], ["One é.txt"])   # not gone for good
+        self.assertEqual(sorted(p.name for p in (tmp / "desktop").iterdir()), ["Plan.docx"])
+        self.assertEqual(sorted(p.name for p in (tmp / "drive").iterdir()), ["Clients", "Report.pdf"])
