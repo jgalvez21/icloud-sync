@@ -31,5 +31,5 @@ class About(Adw.Dialog):
                              "Not made by or connected with Apple. iCloud is a trademark of Apple Inc.",
                              wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=40, css_classes=["dim", "small"]))
         view = Adw.ToolbarView(content=box)
-        view.add_top_bar(Adw.HeaderBar(decoration_layout="close:", show_title=False))
+        view.add_top_bar(Adw.HeaderBar(decoration_layout=":close", show_title=False))
         self.set_child(view)

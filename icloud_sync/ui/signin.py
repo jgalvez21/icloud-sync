@@ -35,7 +35,7 @@ class SignIn(Gtk.Box):
         self.problem.set_visible(bool(message))
 
     def show_renew(self, problem=""):
-        self._page("view-refresh-symbolic", "Renew your iCloud sign-in",
+        self._page("ics-syncing-symbolic", "Renew your iCloud sign-in",
                    "Apple will send a code to your iPhone, iPad or Mac. Your password is already saved, "
                    "so the code is all you need.")
         self.append(self.problem)
@@ -90,11 +90,11 @@ class SignIn(Gtk.Box):
         elif kind == "failed":
             self._failed(step["message"], again)
         elif kind == "choose_phone":
-            self._page("phone-symbolic", "Text me a code", step["message"])
+            self._page("ics-phone-symbolic", "Text me a code", step["message"])
             group = Adw.PreferencesGroup()
             for value, name in step["choices"]:
                 row = Adw.ActionRow(title=GLib.markup_escape_text(name), activatable=True)
-                row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+                row.add_suffix(Gtk.Image(icon_name="ics-forward-symbolic"))
                 row.connect("activated", lambda _r, v=value: self._answer(v, again))
                 group.add(row)
             self.append(group)
@@ -105,7 +105,7 @@ class SignIn(Gtk.Box):
         if step["kind"] != "error":
             self._sms = step["kind"] == "sms_code"
             self._prompt = step["message"]
-        self._page("dialog-password-symbolic", "Enter your code", self._prompt)
+        self._page("ics-key-symbolic", "Enter your code", self._prompt)
         self.code = Gtk.Entry(max_length=6, input_purpose=Gtk.InputPurpose.DIGITS, halign=Gtk.Align.CENTER, width_chars=8, xalign=.5)
         self.code.add_css_class("code")
         self.code.update_property([Gtk.AccessibleProperty.LABEL], ["Verification code"])

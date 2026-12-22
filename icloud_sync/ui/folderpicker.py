@@ -87,7 +87,7 @@ class FolderPicker(Gtk.Box):
         expander.set_hide_expander(node.path == FILES)
         line = expander.get_child()
         icon, text = line.get_first_child().get_next_sibling(), line.get_last_child()
-        icon.set_from_icon_name("text-x-generic-symbolic" if node.path == FILES else "folder-symbolic")
+        icon.set_from_icon_name("ics-document-symbolic" if node.path == FILES else "ics-folder-symbolic")
         text.set_label(node.name)
         cell.node_path = node.path
         self.checks[node.path] = cell.check

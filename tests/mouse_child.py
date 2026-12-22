@@ -55,6 +55,12 @@ def drag(a, b):
     GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("move", "paste")]),
                            say("picked", [f.path for f in win.browser.chosen()]), app.quit()))
 
+def press_buttons(spots):
+    """Point at the window buttons, then press maximize: the window was maximized, so it shrinks."""
+    goto(*spots["close"]); time.sleep(.6); shot("hover"); time.sleep(.4)
+    goto(*spots["maximize"]); time.sleep(.3); button(True); time.sleep(.1); button(False); time.sleep(1)
+    GLib.idle_add(lambda: (say("buttons", sorted(spots, key=lambda n: spots[n][0])), say("maximized", win.is_maximized()), app.quit()))
+
 def activate(_app):
     global win
     app_module.load_style()
@@ -70,6 +76,11 @@ def activate(_app):
         sx, sy = win.get_native().get_surface_transform()
         def at(w, dx, dy):
             ok, p = w.compute_point(win, Graphene.Point().init(dx, dy)); return p.x + sx, p.y + sy
+        if SCENARIO == "buttons":
+            spots = {n: at(w, w.get_width() / 2, w.get_height() / 2) for w in walk(win) if isinstance(w, Gtk.Button) and w.get_mapped()
+                     and w.get_ancestor(Gtk.WindowControls) for n in ("minimize", "maximize", "close") if w.has_css_class(n)}
+            threading.Thread(target=press_buttons, args=(spots,), daemon=True).start()
+            return False
         icon = lambda t: next(w for w in walk(t) if w.has_css_class("picture"))
         if SCENARIO == "box":       # from the gap at the corner of tile 1's cell to the middle of tile 3's icon
             a, b = at(tiles[1].get_parent(), 3, 3), at(icon(tiles[3]), 30, 30)

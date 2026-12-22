@@ -49,6 +49,9 @@ class MouseTest(unittest.TestCase):
         said = "\n".join(l for l in run.stderr.splitlines() if l.strip() and "frame_timings" not in l)
         self.assertEqual((run.returncode, said), (0, ""), said[-3000:])
         lines = Path(tmp, f"{scenario}.log").read_text().splitlines()
+        if scenario == "buttons":
+            if os.environ.get("MOUSE_SHOTS"): shutil.copy(Path(tmp, "hover.png"), os.environ["MOUSE_SHOTS"])
+            return dict(l.split(" ", 1) for l in lines)
         shots = {l.split()[1]: l.split()[2:] for l in lines if l.startswith("shot ")}
         calls = next(eval(l[6:]) for l in lines if l.startswith("calls "))
         picked = next(eval(l[7:]) for l in lines if l.startswith("picked "))
@@ -65,3 +68,8 @@ class MouseTest(unittest.TestCase):
         shots, calls, picked, tmp = self.run_scenario("drag")
         self.assertEqual(calls, [("paste", (["Work/Plan.docx", "Work/Report.pdf"], "Work/Clients", True))])
         self.assertEqual(shots["over"][1], "False")             # dragging files draws no box
+
+    def test_window_buttons_are_on_the_right_and_work(self):
+        said = self.run_scenario("buttons")
+        self.assertEqual(eval(said["buttons"]), ["minimize", "maximize", "close"])     # left to right
+        self.assertEqual(said["maximized"], "False")

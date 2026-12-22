@@ -47,8 +47,8 @@ def child(name, out):
 
     def steps(win):
         if name in ("list", "columns"): win.view_buttons[name].set_active(True)
-        if name == "icons": win.browser.selection.set_selected(1)
-        if name == "columns": win.browser.columns[0].selection.set_selected(2)
+        if name == "icons": win.browser.selection.select_item(1, True)
+        if name == "columns": win.browser.columns[0].selection.select_item(2, True)
         if name in ("renew", "setup", "mass_delete"): win.show_screen(name)
         if name in ("properties", "moveto"):
             from icloud_sync.ui.browser import File

@@ -82,7 +82,7 @@ class MoveTo(Adw.Dialog):
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self.list.connect("row-activated", lambda _l, row: self.go(row.path))
         self.where = Gtk.Label(xalign=0, css_classes=["dim", "small"], ellipsize=1, margin_start=12, margin_end=12, margin_top=6)
-        self.up = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Enclosing folder")
+        self.up = Gtk.Button(icon_name="ics-up-symbolic", tooltip_text="Enclosing folder")
         self.up.connect("clicked", lambda _: self.go(self.folder.rpartition("/")[0]))
         self.here = Gtk.Button(label="Move Here", css_classes=["suggested-action"])
         self.here.connect("clicked", lambda _: self.chosen())
@@ -123,9 +123,9 @@ class MoveTo(Adw.Dialog):
                 if item["is_dir"] and not self._moving(item["path"]):
                     row = Gtk.ListBoxRow()
                     line = Gtk.Box(spacing=10, margin_top=6, margin_bottom=6)
-                    line.append(Gtk.Image(icon_name="folder-symbolic"))
+                    line.append(Gtk.Image(icon_name="ics-folder-symbolic"))
                     line.append(Gtk.Label(label=item["name"], xalign=0, hexpand=True, ellipsize=3))
-                    line.append(Gtk.Image(icon_name="go-next-symbolic", css_classes=["dim"]))
+                    line.append(Gtk.Image(icon_name="ics-forward-symbolic", css_classes=["dim"]))
                     row.set_child(line)
                     row.path = item["path"]
                     self.list.append(row)

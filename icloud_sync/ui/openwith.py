@@ -18,7 +18,7 @@ class OpenWith(Adw.Dialog):
             row.add_prefix(Gtk.Image(gicon=app.get_icon() or Gio.ThemedIcon.new("application-x-executable"), pixel_size=32))
             self.list.append(row)
         other = Adw.ActionRow(title="Other app…", activatable=True, subtitle="Find one with the system's app chooser")
-        other.add_prefix(Gtk.Image(icon_name="system-search-symbolic", pixel_size=32))
+        other.add_prefix(Gtk.Image(icon_name="ics-search-symbolic", pixel_size=32))
         self.list.append(other)
         self.always = Adw.SwitchRow(title=f"Always use for {opener.describe(path)}",
                                     subtitle="Changes the default for every app on this computer")

@@ -37,7 +37,7 @@ class Preview(Adw.Window):
         super().__init__(transient_for=parent, default_width=720, default_height=560, title=file.name)
         self.file, self.pages, self.closed = file, None, False
         self.connect("close-request", self._closing)
-        bar = Adw.HeaderBar(decoration_layout="close:")
+        bar = Adw.HeaderBar(decoration_layout=":close")
         opener = Gtk.Button(label="Open")
         opener.connect("clicked", lambda _: (self.close(), open_file(file)))
         bar.pack_end(opener)

@@ -16,11 +16,11 @@ from .signin import SignIn
 from .skipped import Skipped
 from .browser import Browser, dragged, drop_target, wants_copy
 
-PLACES = [("iCloud", None), ("iCloud Drive", "ics-cloud-symbolic"),
+PLACES = [("iCloud", None), ("iCloud Drive", "ics-drive-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
-          ("Recent changes", "ics-waiting-symbolic"), ("Conflicts", "edit-copy-symbolic"),
-          ("Can't sync", "ics-problem-symbolic")]
-LIGHTS = "close,minimize,maximize:"
+          ("Recent changes", "ics-recent-symbolic"), ("Conflicts", "ics-conflicts-symbolic"),
+          ("Can't sync", "ics-warning-symbolic")]
+BUTTONS = ":minimize,maximize,close"
 NEEDS_FILE = ("open", "open-with", "quick-look", "rename", "properties", "keep-here", "save-copy")   # exactly one item
 NEEDS_ANY = ("move-to", "trash", "copy", "cut")                                                      # one or more
 ACCELS = {"back": ["<Alt>Left", "<Ctrl>bracketleft"], "forward": ["<Alt>Right", "<Ctrl>bracketright"],
@@ -57,7 +57,7 @@ class Window(Adw.ApplicationWindow):
         self.pages.add_named(Adw.Spinner(), "loading")
         self._build_explorer()
         self.start = Adw.ToolbarView()
-        self.start.add_top_bar(Adw.HeaderBar(decoration_layout=LIGHTS, show_title=False))
+        self.start.add_top_bar(Adw.HeaderBar(decoration_layout=BUTTONS, show_title=False))
         self.pages.add_named(self.start, "start")
         self._build_actions()
         service.on_changed(self._changed)
@@ -110,15 +110,15 @@ class Window(Adw.ApplicationWindow):
             self.countdown.append(widget)
         scroller = Gtk.ScrolledWindow(child=self.places, hscrollbar_policy=Gtk.PolicyType.NEVER)
         side = Adw.ToolbarView(content=scroller)
-        side.add_top_bar(Adw.HeaderBar(decoration_layout=LIGHTS, show_title=False))
+        side.add_top_bar(Adw.HeaderBar(decoration_layout=":", show_title=False))
         side.add_bottom_bar(self.countdown)
         return side
 
     def _build_main(self):
-        header = Adw.HeaderBar(decoration_layout=":")
+        header = Adw.HeaderBar(decoration_layout=BUTTONS)
         self.title = Adw.WindowTitle(title="iCloud Drive")
         header.set_title_widget(self.title)
-        for icon, name, tip in (("go-previous-symbolic", "back", "Back"), ("go-next-symbolic", "forward", "Forward")):
+        for icon, name, tip in (("ics-back-symbolic", "back", "Back"), ("ics-forward-symbolic", "forward", "Forward")):
             header.pack_start(Gtk.Button(icon_name=icon, action_name="win." + name, tooltip_text=tip))
 
         menu = Gio.Menu()
@@ -127,7 +127,7 @@ class Window(Adw.ApplicationWindow):
                              ("Change synced files", "setup"), ("Replaced and older versions", "recovered"),
                              ("About iCloud Sync", "about")):
             menu.append(text, "win." + action)
-        header.pack_end(Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=menu, tooltip_text="More"))
+        header.pack_end(Gtk.MenuButton(icon_name="ics-more-symbolic", menu_model=menu, tooltip_text="More"))
         self.search = Gtk.SearchEntry(placeholder_text="Search", width_chars=14, search_delay=400)
         self.search.connect("search-changed", self._search)
         self.search.connect("stop-search", lambda _: self.search.set_text(""))
@@ -135,8 +135,8 @@ class Window(Adw.ApplicationWindow):
 
         self.browser = Browser(self)
         switch, self.view_buttons, first = Gtk.Box(css_classes=["linked"]), {}, None
-        for icon, name, tip in (("view-grid-symbolic", "icons", "Icons"), ("view-list-symbolic", "list", "List"),
-                                ("view-dual-symbolic", "columns", "Columns")):
+        for icon, name, tip in (("ics-grid-symbolic", "icons", "Icons"), ("ics-list-symbolic", "list", "List"),
+                                ("ics-columns-symbolic", "columns", "Columns")):
             view = Gtk.ToggleButton(icon_name=icon, tooltip_text=tip, group=first)
             first = first or view
             view.connect("toggled", self._view_chosen, name)
@@ -231,7 +231,7 @@ class Window(Adw.ApplicationWindow):
         self.pages.set_visible_child_name("explorer")
 
     def _no_service(self, message, _kind):
-        page = Adw.StatusPage(icon_name="dialog-warning-symbolic", title="iCloud Sync isn't running",
+        page = Adw.StatusPage(icon_name="ics-warning-symbolic", title="iCloud Sync isn't running",
                               description=GLib.markup_escape_text(message))
         again = Gtk.Button(label="Try again", halign=Gtk.Align.CENTER, css_classes=["pill", "suggested-action"])
         again.connect("clicked", lambda _: self.reload_status())
@@ -241,7 +241,7 @@ class Window(Adw.ApplicationWindow):
     def _show_locked(self):
         if self._screen == "keyring":
             return
-        page = Adw.StatusPage(icon_name="dialog-password-symbolic", title="Unlock your keyring",
+        page = Adw.StatusPage(icon_name="ics-key-symbolic", title="Unlock your keyring",
                               description="Your iCloud sign-in is encrypted with a key in this computer's keyring. "
                                           "Syncing is stopped until it's unlocked.")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER)
@@ -473,7 +473,7 @@ class Window(Adw.ApplicationWindow):
         if listing["items"]:
             self.area.set_visible_child_name("files")
         else:
-            self._message("folder-symbolic", *{
+            self._message("ics-folder-symbolic", *{
                 "search": ("No matches", "Try another name."),
                 "conflicts": ("No conflicts", "Files changed in two places will show up here."),
                 "recent": ("No recent changes", "Files you keep on this computer will show up here."),
@@ -482,7 +482,7 @@ class Window(Adw.ApplicationWindow):
 
     def _failed(self, message, kind):
         self.browser.show_items([], "")
-        icon = "network-offline-symbolic" if kind == "offline" else "dialog-warning-symbolic"
+        icon = "ics-offline-symbolic" if kind == "offline" else "ics-warning-symbolic"
         self._message(icon, "Can't show this folder", message)
 
     def _message(self, icon, title, text):
@@ -774,7 +774,7 @@ class Window(Adw.ApplicationWindow):
         else:
             page = Setup(self.service, finished, current or self.status)
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=page, hscrollbar_policy=Gtk.PolicyType.NEVER))
-        view.add_top_bar(Adw.HeaderBar(decoration_layout="close:", show_title=False))
+        view.add_top_bar(Adw.HeaderBar(decoration_layout=":close", show_title=False))
         dialog.set_child(view)
         dialog.present(self)
 
