@@ -30,7 +30,7 @@ class MouseTest(unittest.TestCase):
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
         env.update(XDG_RUNTIME_DIR=str(runtime), DBUS_SESSION_BUS_ADDRESS=f"unix:path={sock}", GTK_A11Y="none", GSETTINGS_BACKEND="memory",
-                   XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp, PYTHONPATH=str(ROOT))
+                   XDG_CONFIG_HOME=os.environ.get("MOUSE_CONFIG", tmp), XDG_CACHE_HOME=tmp, PYTHONPATH=str(ROOT))
         procs = [subprocess.Popen([*DBUS, f"--config-file={conf}", "--nofork"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
         try:
             for _ in range(50):
@@ -50,7 +50,8 @@ class MouseTest(unittest.TestCase):
         self.assertEqual((run.returncode, said), (0, ""), said[-3000:])
         lines = Path(tmp, f"{scenario}.log").read_text().splitlines()
         if scenario == "buttons":
-            if os.environ.get("MOUSE_SHOTS"): shutil.copy(Path(tmp, "hover.png"), os.environ["MOUSE_SHOTS"])
+            if os.environ.get("MOUSE_SHOTS"):       # a folder to keep the pictures in
+                for name in ("hover", "plain", "pointed"): shutil.copy(Path(tmp, name + ".png"), os.environ["MOUSE_SHOTS"])
             return dict(l.split(" ", 1) for l in lines)
         shots = {l.split()[1]: l.split()[2:] for l in lines if l.startswith("shot ")}
         calls = next(eval(l[6:]) for l in lines if l.startswith("calls "))
@@ -72,4 +73,5 @@ class MouseTest(unittest.TestCase):
     def test_window_buttons_are_on_the_right_and_work(self):
         said = self.run_scenario("buttons")
         self.assertEqual(eval(said["buttons"]), ["minimize", "maximize", "close"])     # left to right
+        self.assertEqual(said["apart"], "[23, 23]")            # as in Finder, whatever the desktop's theme adds
         self.assertEqual(said["maximized"], "False")

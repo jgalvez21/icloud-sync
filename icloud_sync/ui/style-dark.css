@@ -1,0 +1,9 @@
+/* On top of style.css while the desktop is dark. */
+windowcontrols button.close image { background-image: linear-gradient(#ff5f57 72%, #ff8d86); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18), inset 0 -.75px .5px rgba(255,255,255,.28); }
+windowcontrols:hover button.close image { background-image: url("icons/buttons/close.svg"), linear-gradient(#ff5f57 72%, #ff8d86); }
+windowcontrols button.minimize image { background-image: linear-gradient(#fcc414 72%, #ffdc73); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18), inset 0 -.75px .5px rgba(255,255,255,.28); }
+windowcontrols:hover button.minimize image { background-image: url("icons/buttons/minimize.svg"), linear-gradient(#fcc414 72%, #ffdc73); }
+windowcontrols button.maximize image { background-image: linear-gradient(#22bd1a 72%, #5fd76c); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18), inset 0 -.75px .5px rgba(255,255,255,.28); }
+windowcontrols:hover button.maximize image { background-image: url("icons/buttons/maximize.svg"), linear-gradient(#22bd1a 72%, #5fd76c); }
+window.maximized windowcontrols:hover button.maximize image { background-image: url("icons/buttons/restore.svg"), linear-gradient(#22bd1a 72%, #5fd76c); }
+window:backdrop windowcontrols:not(:hover) button image { background-image: none; background-color: rgba(255,255,255,.2); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.08); }

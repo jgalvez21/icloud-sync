@@ -55,14 +55,30 @@ def drag(a, b):
     GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("move", "paste")]),
                            say("picked", [f.path for f in win.browser.chosen()]), app.quit()))
 
+def closeup(name):
+    """The window buttons ten times as big, for looking at."""
+    def do():
+        ok, r = next(w for w in walk(win) if isinstance(w, Gtk.WindowControls) and w.get_mapped() and w.get_width() > 40).compute_bounds(win)
+        snap = Gtk.Snapshot(); snap.scale(10, 10); Gtk.WidgetPaintable.new(win).snapshot(snap, win.get_width(), win.get_height()); node = snap.to_node()
+        if node:
+            area = Graphene.Rect().init(r.get_x() * 10, r.get_y() * 10, r.get_width() * 10, r.get_height() * 10)
+            win.get_native().get_renderer().render_texture(node, area).save_to_png(os.path.join(OUT, name + ".png"))
+        return False
+    GLib.idle_add(do)
+
 def press_buttons(spots):
     """Point at the window buttons, then press maximize: the window was maximized, so it shrinks."""
-    goto(*spots["close"]); time.sleep(.6); shot("hover"); time.sleep(.4)
+    goto(300, 400); time.sleep(.4); closeup("plain"); time.sleep(.4)
+    goto(*spots["close"]); time.sleep(.6); shot("hover"); closeup("pointed"); time.sleep(.6)
     goto(*spots["maximize"]); time.sleep(.3); button(True); time.sleep(.1); button(False); time.sleep(1)
-    GLib.idle_add(lambda: (say("buttons", sorted(spots, key=lambda n: spots[n][0])), say("maximized", win.is_maximized()), app.quit()))
+    xs = sorted(x for x, _ in spots.values())
+    GLib.idle_add(lambda: (say("buttons", sorted(spots, key=lambda n: spots[n][0])),
+                           say("apart", [round(b - a) for a, b in zip(xs, xs[1:])]), say("maximized", win.is_maximized()), app.quit()))
 
 def activate(_app):
     global win
+    if os.environ.get("MOUSE_DARK"):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
     app_module.load_style()
     win = Window(app, service); win.set_default_size(1000, 700); win.present(); win.maximize()
     win.browser.selection.connect("selection-changed", lambda *a: changes.__setitem__(0, changes[0] + 1))

@@ -1,25 +1,38 @@
-window { font-family: "Inter", "Adwaita Sans", sans-serif; font-size: 13px; }
-windowcontrols { margin: 0 4px; }
-windowcontrols button { min-width: 0; min-height: 0; padding: 4px; margin: 0; background: none; box-shadow: none; }
-windowcontrols button image { min-width: 14px; min-height: 14px; padding: 0; border-radius: 50%; -gtk-icon-size: 8px; color: transparent;
-  background-image: linear-gradient(#d2d2d4, #e2e2e4); background-size: 14px 14px; background-position: center; background-repeat: no-repeat;
-  box-shadow: inset 0 0 0 .5px rgba(0,0,0,.25), inset 0 -1px 1px rgba(255,255,255,.4), 0 .5px 1px rgba(0,0,0,.12); }
-windowcontrols button.close image { background-image: linear-gradient(#fb5750, #f0857a); }
-windowcontrols button.minimize image { background-image: linear-gradient(#f9b615, #fbc94c); }
-windowcontrols button.maximize image { background-image: linear-gradient(#2fc244, #7ed35e); }
-windowcontrols:hover button.close image { background-image: url("icons/buttons/close.svg"), linear-gradient(#fb5750, #f0857a); }
-windowcontrols:hover button.minimize image { background-image: url("icons/buttons/minimize.svg"), linear-gradient(#f9b615, #fbc94c); }
-windowcontrols:hover button.maximize image { background-image: url("icons/buttons/maximize.svg"), linear-gradient(#2fc244, #7ed35e); }
-windowcontrols button:active image { filter: brightness(.85); }
-window:backdrop windowcontrols:not(:hover) button image { background: alpha(@window_fg_color, .2); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); }
+window { --window-radius: 16px; font-family: "Inter", "Adwaita Sans", sans-serif; font-size: 13px; }
+/* The window buttons, measured from Finder in macOS 27: 14 px wide and 23 px apart, shaded, with a darker rim.
+   Every size and gap is set here, or the desktop's theme would add its own. The dark ones are in style-dark.css. */
+windowcontrols { margin: 0 6px 0 8px; padding: 0; border-spacing: 0; }
+windowcontrols button { min-width: 14px; min-height: 14px; padding: 4px; margin: 0 1px 0 0; border: none; outline: none; background: none; box-shadow: none; }
+windowcontrols button image { min-width: 14px; min-height: 14px; padding: 0; margin: 0; border: none; border-radius: 50%; -gtk-icon-size: 8px; color: transparent;
+  background-color: transparent; background-size: 14px 14px; background-position: center; background-repeat: no-repeat; transition: transform 160ms ease-out; }
+windowcontrols button.close image { background-image: linear-gradient(#f85e5d 12%, #ed8678 72%); box-shadow: inset 0 0 0 .5px rgba(176,40,44,.45), inset .75px 0 .5px -.25px rgba(176,40,44,.75), inset -.75px 0 .5px -.25px rgba(176,40,44,.75), 0 .5px .5px rgba(255,255,255,.5); }
+windowcontrols:hover button.close image { background-image: url("icons/buttons/close.svg"), linear-gradient(#f85e5d 12%, #ed8678 72%); }
+windowcontrols button.minimize image { background-image: linear-gradient(#f6b90c 12%, #f9c84e 72%); box-shadow: inset 0 0 0 .5px rgba(172,104,4,.45), inset .75px 0 .5px -.25px rgba(172,104,4,.75), inset -.75px 0 .5px -.25px rgba(172,104,4,.75), 0 .5px .5px rgba(255,255,255,.5); }
+windowcontrols:hover button.minimize image { background-image: url("icons/buttons/minimize.svg"), linear-gradient(#f6b90c 12%, #f9c84e 72%); }
+windowcontrols button.maximize image { background-image: linear-gradient(#32c552 12%, #80d35f 72%); box-shadow: inset 0 0 0 .5px rgba(40,128,40,.45), inset .75px 0 .5px -.25px rgba(40,128,40,.7), inset -.75px 0 .5px -.25px rgba(40,128,40,.7), 0 .5px .5px rgba(255,255,255,.5); }
+windowcontrols:hover button.maximize image { background-image: url("icons/buttons/maximize.svg"), linear-gradient(#32c552 12%, #80d35f 72%); }
+window.maximized windowcontrols:hover button.maximize image { background-image: url("icons/buttons/restore.svg"), linear-gradient(#32c552 12%, #80d35f 72%); }
+windowcontrols button:active image { transform: scale(1.14); }
+window:backdrop windowcontrols:not(:hover) button image { background-image: none; background-color: rgba(0,0,0,.08); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.16); }
 .source-list { background: none; }
-.source-list row { border-radius: 7px; margin: 1px 10px; padding: 5px 8px; min-height: 18px; }
+.source-list row { border-radius: 8px; margin: 1px 10px; padding: 5px 8px; min-height: 18px; }
+.source-list row:selected, .source-list row:selected:hover { background: alpha(@window_fg_color, .11); color: inherit; font-weight: 600; }
+window:backdrop .source-list row image { color: alpha(@window_fg_color, .55); }
 .source-list row image { color: @accent_color; }
-.source-heading { font-size: 11px; font-weight: 600; opacity: .6; margin: 12px 18px 3px; }
+.source-heading { font-size: 11px; font-weight: 600; opacity: .55; margin: 10px 0 2px; }
 .countdown { padding: 10px 18px 16px; font-size: 12px; }
 .countdown progressbar trough, .countdown progressbar progress { min-height: 4px; }
 .countdown.soon progressbar progress { background: @warning_bg_color; }
 .countdown.ended progressbar progress { background: @error_bg_color; }
+.capsule, entry.search { border-radius: 99px; background: alpha(@window_fg_color, .06); border: none; outline-offset: 0;
+  box-shadow: inset 0 0 0 .5px alpha(@window_fg_color, .14), inset 0 1px 0 alpha(white, .08), 0 1px 3px rgba(0,0,0,.08); }
+.capsule { padding: 3px; }
+.capsule button { min-width: 32px; min-height: 26px; padding: 0; margin: 0; border: none; border-radius: 99px; background: none; box-shadow: none; }
+.capsule button:hover { background: alpha(@window_fg_color, .07); }
+.capsule button:checked, .capsule button:active { background: alpha(@window_fg_color, .14); }
+.capsule separator { margin: 6px 1px; min-width: 1px; background: alpha(@window_fg_color, .18); }
+entry.search { min-height: 32px; padding: 0 12px; }
+.place { font-size: 14px; font-weight: 700; margin-left: 8px; }
 .files, .files > viewport { background: @view_bg_color; }
 gridview { padding: 12px; background: none; }
 gridview > child { border-radius: 8px; padding: 0; margin: 2px; background: none; }
@@ -34,11 +47,21 @@ gridview > child:selected .name { background: @accent_bg_color; color: @accent_f
 .tile:drop(active) .picture { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 columnview, columnview listview, .miller listview { background: none; }
 columnview listview row { padding: 0; border-radius: 6px; }
+.file-table > header, .file-table > listview { padding: 0 10px; }
+.file-table > header { border-bottom: 1px solid alpha(@borders, .7); }
+.file-table > header > button { font-size: 11px; font-weight: 500; min-height: 22px; padding: 0 8px; }
+.file-table > listview > row { min-height: 24px; }
+.file-table > listview > row > cell { padding: 2px 8px; }
+.file-table > listview > row.striped { background: alpha(@window_fg_color, .045); }
+.file-table > listview > row:selected { background: @accent_bg_color; color: @accent_fg_color; }
+.file-table > listview > row:selected .dim { opacity: .85; }
 .miller listview { padding: 6px; }
 .miller listview row { border-radius: 6px; padding: 4px 8px; }
 .miller-column { border-right: 1px solid @borders; }
 .dim { opacity: .6; } .small { font-size: 11px; }
 .status-waiting, .status-syncing { color: @accent_color; opacity: 1; } .status-problem { color: @warning_color; opacity: 1; }
+.crumbs { padding: 3px 10px; border-top: 1px solid @borders; font-size: 11px; }
+.crumbs button { min-height: 18px; padding: 0 5px; border-radius: 5px; font-weight: 400; color: alpha(@window_fg_color, .75); }
 .footer { padding: 5px 14px; font-size: 11px; border-top: 1px solid @borders; }
 .sheet { padding: 24px 32px 28px; }
 .code { font-size: 26px; font-weight: 600; letter-spacing: 8px; font-feature-settings: "tnum"; min-height: 52px; }

@@ -3,9 +3,9 @@ import os, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview skipped many box about".split()
+SCREENS = "icons list columns signin code phones renew setup preview_sync dark ended offline mass_delete empty many syncing stuck uptodate properties moveto openwith choose choose_preview skipped many box about finder finder_dark".split()
 
-THEMED = ("dark", "columns", "ended")
+THEMED = ("dark", "finder_dark", "columns", "ended")
 BUSY = dict(state="syncing", sync_path="", progress=dict(done=4240, files=10182, bytes_done=14.7e9, bytes=38.4e9, seconds_left=2300, listed=13735, speed=17_900_000, still=0))
 STUCK = dict(BUSY, progress=dict(BUSY["progress"], speed=0, still=180))
 
@@ -47,6 +47,10 @@ def child(name, out):
 
     def steps(win):
         if name in ("list", "columns"): win.view_buttons[name].set_active(True)
+        if name.startswith("finder"):
+            win.view_buttons["list"].set_active(True); win.go("folder", "Work")
+            for _ in range(4): yield
+            win.browser.selection.select_item(1, True)
         if name == "icons": win.browser.selection.select_item(1, True)
         if name == "columns": win.browser.columns[0].selection.select_item(2, True)
         if name in ("renew", "setup", "mass_delete"): win.show_screen(name)
@@ -99,7 +103,7 @@ def child(name, out):
     def activate(_app):
         app_module.load_style()
         Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
-        dark = name in ("dark", "columns")
+        dark = name in ("dark", "columns", "finder_dark")
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK if dark else Adw.ColorScheme.FORCE_LIGHT)
         win = Window(app, service); win.present()
         todo = steps(win)

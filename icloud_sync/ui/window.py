@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from ..selection import covers
 from ..reminders import activity, ago, copying, fraction, next_check, progress_text
 from .about import About
@@ -14,7 +14,7 @@ from .progress import SyncButton
 from .setup import Setup
 from .signin import SignIn
 from .skipped import Skipped
-from .browser import Browser, dragged, drop_target, wants_copy
+from .browser import Browser, dragged, drop_target, texture, wants_copy
 
 PLACES = [("iCloud", None), ("iCloud Drive", "ics-drive-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
@@ -115,11 +115,15 @@ class Window(Adw.ApplicationWindow):
         return side
 
     def _build_main(self):
-        header = Adw.HeaderBar(decoration_layout=BUTTONS)
-        self.title = Adw.WindowTitle(title="iCloud Drive")
-        header.set_title_widget(self.title)
+        header = Adw.HeaderBar(decoration_layout=BUTTONS, show_title=False)
+        arrows = Gtk.Box(css_classes=["capsule"], valign=Gtk.Align.CENTER)
+        self.title = Gtk.Label(label="iCloud Drive", css_classes=["place"], ellipsize=Pango.EllipsizeMode.END)
         for icon, name, tip in (("ics-back-symbolic", "back", "Back"), ("ics-forward-symbolic", "forward", "Forward")):
-            header.pack_start(Gtk.Button(icon_name=icon, action_name="win." + name, tooltip_text=tip))
+            if name == "forward":
+                arrows.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+            arrows.append(Gtk.Button(icon_name=icon, action_name="win." + name, tooltip_text=tip))
+        header.pack_start(arrows)
+        header.pack_start(self.title)
 
         menu = Gio.Menu()
         for text, action in (("New folder", "new-folder"), ("Add files", "add-files"), ("Refresh", "refresh"),
@@ -127,14 +131,16 @@ class Window(Adw.ApplicationWindow):
                              ("Change synced files", "setup"), ("Replaced and older versions", "recovered"),
                              ("About iCloud Sync", "about")):
             menu.append(text, "win." + action)
-        header.pack_end(Gtk.MenuButton(icon_name="ics-more-symbolic", menu_model=menu, tooltip_text="More"))
         self.search = Gtk.SearchEntry(placeholder_text="Search", width_chars=14, search_delay=400)
         self.search.connect("search-changed", self._search)
         self.search.connect("stop-search", lambda _: self.search.set_text(""))
         header.pack_end(self.search)
+        more = Gtk.Box(css_classes=["capsule"], valign=Gtk.Align.CENTER)
+        more.append(Gtk.MenuButton(icon_name="ics-more-symbolic", menu_model=menu, tooltip_text="More"))
+        header.pack_end(more)
 
         self.browser = Browser(self)
-        switch, self.view_buttons, first = Gtk.Box(css_classes=["linked"]), {}, None
+        switch, self.view_buttons, first = Gtk.Box(css_classes=["capsule"], valign=Gtk.Align.CENTER), {}, None
         for icon, name, tip in (("ics-grid-symbolic", "icons", "Icons"), ("ics-list-symbolic", "list", "List"),
                                 ("ics-columns-symbolic", "columns", "Columns")):
             view = Gtk.ToggleButton(icon_name=icon, tooltip_text=tip, group=first)
@@ -158,7 +164,9 @@ class Window(Adw.ApplicationWindow):
         end = Gtk.Box(spacing=10)
         end.append(self.sync_bar)
         end.append(self.synced)
-        main.add_bottom_bar(Gtk.CenterBox(css_classes=["footer", "numbers"], start_widget=self.count, end_widget=end))
+        self.crumbs = Gtk.Box(spacing=2, css_classes=["crumbs"])
+        main.add_bottom_bar(self.crumbs)
+        main.add_bottom_bar(Gtk.CenterBox(css_classes=["footer", "numbers"], center_widget=self.count, end_widget=end))
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.browser.add_controller(keys)
@@ -372,6 +380,25 @@ class Window(Adw.ApplicationWindow):
             self.search.set_text("")
         self.load()
 
+    def _show_crumbs(self):
+        """The path along the bottom, as in Finder. Each folder in it opens with a click."""
+        self.crumbs.set_visible(self.mode == "folder")
+        if self.mode != "folder" or getattr(self.crumbs, "path", None) == self.path:
+            return
+        self.crumbs.path = self.path
+        while child := self.crumbs.get_first_child():
+            self.crumbs.remove(child)
+        parts = self.path.split("/") if self.path else []
+        for i, name in enumerate(["iCloud Drive", *parts]):
+            if i:
+                self.crumbs.append(Gtk.Image(icon_name="ics-forward-symbolic", pixel_size=8, css_classes=["dim"]))
+            line = Gtk.Box(spacing=5)
+            line.append(Gtk.Image(paintable=texture("folder"), pixel_size=14) if i else Gtk.Image(icon_name="ics-drive-symbolic", pixel_size=14))
+            line.append(Gtk.Label(label=name, ellipsize=Pango.EllipsizeMode.MIDDLE))
+            crumb = Gtk.Button(child=line, css_classes=["flat"])
+            crumb.connect("clicked", lambda _b, path="/".join(parts[:i]): path != self.path and self.go("folder", path))
+            self.crumbs.append(crumb)
+
     def back(self):
         if self.behind:
             self.ahead.append((self.mode, self.path))
@@ -397,7 +424,8 @@ class Window(Adw.ApplicationWindow):
         self._request += 1
         request = self._request
         titles = {"recent": "Recent changes", "conflicts": "Conflicts", "search": f"Search for “{self.path}”"}
-        self.title.set_title(titles.get(self.mode) or self.path.rsplit("/")[-1] or "iCloud Drive")
+        self.title.set_label(titles.get(self.mode) or self.path.rsplit("/")[-1] or "iCloud Drive")
+        self._show_crumbs()
         place = {"recent": "Recent changes", "conflicts": "Conflicts"}.get(self.mode, "iCloud Drive")
         synced = self.status and self.status["sync_path"]
         if self.mode == "folder" and synced and (self.path + "/").startswith(synced + "/"):

@@ -245,6 +245,23 @@ def checks(win):
     assert [c for c in service.calls[calls:] if c[0] == "list"] == [("list", ("",))]   # once for a burst
     win.go("recent", ""); assert win._watched is None and win._watch is None
     service.push(sync_path="Work", local_path="/home/you/Work"); win.go("folder", "")
+    # the path along the bottom: a click opens that folder; other places have none
+    crumbs = lambda: [w for w in walk(win.crumbs) if isinstance(w, Gtk.Button)]
+    names = lambda: [next(l.get_label() for l in walk(c) if isinstance(l, Gtk.Label)) for c in crumbs()]
+    view_before = b.get_visible_child_name(); win.view_buttons["list"].set_active(True)
+    win.go("folder", "Work/Big"); until(lambda: count() == 5000)
+    assert names() == ["iCloud Drive", "Work", "Big"] and win.title.get_label() == "Big" and win.crumbs.get_visible()
+    # every other row is shaded, also after scrolling has reused the rows
+    def striped():
+        rows = [w for w in walk(b.get_visible_child()) if w.has_css_class("file-row") and w.get_mapped() and w.cell.get_item()]
+        up = lambda w: w if w.get_css_name() == "row" else up(w.get_parent())
+        return len(rows) > 10 and all(up(w).has_css_class("striped") == bool(w.cell.get_position() % 2) for w in rows)
+    until(striped); scroll = b.get_visible_child().get_vadjustment()
+    for where in (1111, 40000, 40024, 7): scroll.set_value(where); pause(.1); until(striped, 3)
+    crumbs()[1].emit("clicked"); assert win.path == "Work" and names() == ["iCloud Drive", "Work"]
+    crumbs()[1].emit("clicked"); assert win.path == "Work" and win.behind[-1] == ("folder", "Work/Big")      # already there
+    win.go("recent", ""); assert not win.crumbs.get_visible(); win.go("folder", ""); assert names() == ["iCloud Drive"]
+    win.view_buttons[view_before].set_active(True)
     # About: links only once the project has an address
     from icloud_sync.ui.about import About, links
     texts = lambda d: [w.get_label() for w in walk(d.get_child()) if isinstance(w, Gtk.Button) and w.get_label()]

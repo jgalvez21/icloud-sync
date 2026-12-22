@@ -72,6 +72,18 @@ def size(file):
     return "—" if file.is_dir else GLib.format_size(max(0, file.data["size"]))
 
 
+def stripe(widget):
+    """Shades every other row of the list. By position, not CSS's nth-child: rows are reused while scrolling.
+    Only for a row on screen: before that GTK doesn't own it yet, and asking for it from Python would free it."""
+    if not widget.get_mapped():
+        return
+    row = widget
+    while row and row.get_css_name() != "row":
+        row = row.get_parent()
+    if row:
+        (row.add_css_class if widget.cell.get_position() % 2 else row.remove_css_class)("striped")
+
+
 class Browser(Gtk.Stack):
     """`actions` is the window: it opens, moves and uploads."""
 
@@ -90,6 +102,7 @@ class Browser(Gtk.Stack):
         self._add(grid, "icons")
 
         table = BoxedTable()
+        table.add_css_class("file-table")
         table.append_column(Gtk.ColumnViewColumn(title="Name", expand=True, resizable=True,
                                                  factory=self._factory(self._row, self._fill_row)))
         for title, text in (("Date modified", lambda f: when(f.data["modified"])), ("Size", size),
@@ -155,6 +168,9 @@ class Browser(Gtk.Stack):
             widget.cell = cell
             cell.set_child(widget)
             self._connect_item(widget, cell)
+            if widget.has_css_class("file-row"):
+                cell.connect("notify::position", lambda *_: GLib.idle_add(stripe, widget, priority=GLib.PRIORITY_HIGH_IDLE))
+                widget.connect("map", stripe)
         factory.connect("setup", setup)
 
         def bind(_factory, cell):

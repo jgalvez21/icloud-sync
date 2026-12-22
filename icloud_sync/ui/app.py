@@ -9,10 +9,19 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 APP_ID = "io.github.icloudsync.App"
 
 def load_style():
-    css = Gtk.CssProvider()
+    display, first = Gdk.Display.get_default(), Gtk.STYLE_PROVIDER_PRIORITY_USER + 1      # above desktop themes
+    css, dark = Gtk.CssProvider(), Gtk.CssProvider()
     css.load_from_path(str(Path(__file__).with_name("style.css")))
-    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
-                                              Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)   # above desktop themes
+    dark.load_from_path(str(Path(__file__).with_name("style-dark.css")))
+    Gtk.StyleContext.add_provider_for_display(display, css, first)
+
+    def follow(manager, _property=None):
+        Gtk.StyleContext.remove_provider_for_display(display, dark)
+        if manager.get_dark():
+            Gtk.StyleContext.add_provider_for_display(display, dark, first + 1)
+    manager = Adw.StyleManager.get_default()
+    manager.connect("notify::dark", follow)
+    follow(manager)
     Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(Path(__file__).with_name("icons")))
 
 class App(Adw.Application):
