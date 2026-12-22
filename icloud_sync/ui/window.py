@@ -14,7 +14,7 @@ from .progress import SyncButton
 from .setup import Setup
 from .signin import SignIn
 from .skipped import Skipped
-from .browser import Browser, dragged, drop_target, texture, wants_copy
+from .browser import Browser, dragged, drop_target, files_target, texture, wants_copy
 
 PLACES = [("iCloud", None), ("iCloud Drive", "ics-drive-symbolic"),
           ("Synced files", "ics-syncing-symbolic"), ("Activity", None),
@@ -98,6 +98,8 @@ class Window(Adw.ApplicationWindow):
                 place = (lambda: "") if name == "iCloud Drive" else (lambda: self.status["sync_path"])
                 row.add_controller(drop_target(lambda place=place: place() is not None and self.status.get("local_path"),
                     lambda t, text, _x, _y, place=place: self.move_into(dragged(text), place(), copy=wants_copy(t)) or True))
+                row.add_controller(files_target(lambda place=place: self.status and place() is not None,
+                                                lambda paths, place=place: self.upload(paths, place())))
             self.rows[name] = row
             self.places.append(row)
         self.places.connect("row-activated", lambda _l, row: self.go_place(row.place))
@@ -154,6 +156,9 @@ class Window(Adw.ApplicationWindow):
         self.empty, self.area = Adw.StatusPage(vexpand=True), Gtk.Stack()
         for widget, name in ((self.browser, "files"), (self.empty, "empty"), (Adw.Spinner(), "loading")):
             self.area.add_named(widget, name)
+        # The whole area, so an empty folder takes files too.
+        self.area.add_css_class("file-area")
+        self.area.add_controller(files_target(lambda: self.mode == "folder", lambda paths: self.upload(paths, self.path)))
         self.banner = Adw.Banner()
         self.banner.connect("button-clicked", lambda _: self.show_screen(self._banner_screen))
         self.count, self.synced = Gtk.Label(css_classes=["dim"]), Gtk.Label(css_classes=["dim"])

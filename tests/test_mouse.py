@@ -49,6 +49,11 @@ class MouseTest(unittest.TestCase):
         said = "\n".join(l for l in run.stderr.splitlines() if l.strip() and "frame_timings" not in l)
         self.assertEqual((run.returncode, said), (0, ""), said[-3000:])
         lines = Path(tmp, f"{scenario}.log").read_text().splitlines()
+        if scenario == "files":
+            if os.environ.get("MOUSE_SHOTS"):
+                print("\n".join(lines))
+                for picture in Path(tmp).glob("in-*.png"): shutil.copy(picture, os.environ["MOUSE_SHOTS"])
+            return next(eval(l[6:]) for l in lines if l.startswith("calls ")), tmp
         if scenario == "buttons":
             if os.environ.get("MOUSE_SHOTS"):       # a folder to keep the pictures in
                 for name in ("hover", "plain", "pointed"): shutil.copy(Path(tmp, name + ".png"), os.environ["MOUSE_SHOTS"])
@@ -75,3 +80,8 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(eval(said["buttons"]), ["minimize", "maximize", "close"])     # left to right
         self.assertEqual(said["apart"], "[23, 23]")            # as in Finder, whatever the desktop's theme adds
         self.assertEqual(said["maximized"], "False")
+
+    def test_files_dragged_in_from_another_app_are_added(self):
+        calls, tmp = self.run_scenario("files")
+        names = ("One.txt", "Two words é.txt")
+        self.assertEqual(calls, [("upload", (f"{tmp}/{n}", folder)) for folder in ("Work", "Work/Clients", "Work/Clients", "") for n in names])

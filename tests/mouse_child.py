@@ -1,6 +1,6 @@
 """Drives the demo window with a simulated mouse on a headless GNOME screen (mutter's RemoteDesktop).
 Run by test_mouse.py: mouse_child.py OUTDIR SCENARIO. Writes OUTDIR/SCENARIO.log and screenshots."""
-import os, sys, threading, time
+import os, subprocess, sys, threading, time
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Graphene, Gtk
@@ -8,6 +8,7 @@ from icloud_sync.ui import app as app_module, demo
 from icloud_sync.ui.window import Window
 
 OUT, SCENARIO = sys.argv[1], sys.argv[2]
+demo.FILES["Work/Clients"] = []
 demo.FILES["Work"] = demo.FILES["Work"] + [demo.item(f"Work/Note {i}.txt", 900 + i) for i in range(14)]
 service = demo.DemoService()
 app = Adw.Application(application_id="io.github.icloudsync.Mouse", flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -55,6 +56,29 @@ def drag(a, b):
     GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("move", "paste")]),
                            say("picked", [f.path for f in win.browser.chosen()]), app.quit()))
 
+def from_another_app():
+    """Drag two files in from a second app, onto each kind of place that takes them."""
+    paths = [os.path.join(OUT, n) for n in ("One.txt", "Two words é.txt")]
+    for path in paths: open(path, "w").close()
+    middle = lambda w: (lambda p: (p.x, p.y))(w.compute_point(win, Graphene.Point().init(w.get_width() / 2, w.get_height() / 2))[1])
+    folder = lambda: middle(next(w for w in walk(win.browser._views["icons"]) if w.has_css_class("picture") and w.get_mapped()))
+    start = (600, 400)          # a new window opens in the middle
+    for name, place, spot in (("space", "Work", lambda: (900, 650)), ("folder", "Work", folder), ("empty", "Work/Clients", lambda: (900, 650)),
+                              ("sidebar", "Work", lambda: middle(win.rows["iCloud Drive"]))):
+        GLib.idle_add(lambda: win.go("folder", place) and False); time.sleep(.6)
+        out = os.path.join(OUT, f"source-{name}.txt")
+        source = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "drag_source.py"), *paths], stdout=open(out, "w"))
+        for _ in range(60):
+            goto(*start); time.sleep(.05); goto(start[0] + 1, start[1])
+            if "at" in open(out).read(): break
+        end = spot(); time.sleep(.2); button(True); time.sleep(.2)
+        for i in range(1, 21):
+            goto(start[0] + (end[0] - start[0]) * i / 20, start[1] + (end[1] - start[1]) * i / 20); time.sleep(.02)
+        time.sleep(.4); shot("in-" + name); time.sleep(.3); button(False); time.sleep(.6)
+        source.terminate(); source.wait()
+        say("source said", name, [l for l in open(out).read().split("\n") if l and not l.startswith("at ")])
+    GLib.idle_add(lambda: (say("calls", [c for c in service.calls if c[0] in ("upload", "move", "paste")]), app.quit()))
+
 def closeup(name):
     """The window buttons ten times as big, for looking at."""
     def do():
@@ -83,7 +107,12 @@ def activate(_app):
     win = Window(app, service); win.set_default_size(1000, 700); win.present(); win.maximize()
     win.browser.selection.connect("selection-changed", lambda *a: changes.__setitem__(0, changes[0] + 1))
 
+    size = [None, 0]
     def placed():
+        now = win.is_maximized() and (win.get_width(), win.get_height(), *win.get_native().get_surface_transform())
+        size[:] = [now, size[1] + 1 if now and now == size[0] else 0]
+        if size[1] < 2:         # still growing to fill the screen; a busy computer takes a while
+            return True
         grid = win.browser._views["icons"]
         tiles = sorted((w for w in walk(grid) if w.has_css_class("tile") and w.get_mapped() and w.cell.get_item()),
                        key=lambda w: w.cell.get_position())
@@ -97,6 +126,9 @@ def activate(_app):
                      and w.get_ancestor(Gtk.WindowControls) for n in ("minimize", "maximize", "close") if w.has_css_class(n)}
             threading.Thread(target=press_buttons, args=(spots,), daemon=True).start()
             return False
+        if SCENARIO == "files":
+            threading.Thread(target=from_another_app, daemon=True).start()
+            return False
         icon = lambda t: next(w for w in walk(t) if w.has_css_class("picture"))
         if SCENARIO == "box":       # from the gap at the corner of tile 1's cell to the middle of tile 3's icon
             a, b = at(tiles[1].get_parent(), 3, 3), at(icon(tiles[3]), 30, 30)
@@ -108,7 +140,7 @@ def activate(_app):
 
     def ready():
         win.view_buttons["icons"].set_active(True); win.go("folder", "Work")
-        GLib.timeout_add(500, placed)
+        GLib.timeout_add(200, placed)
         return False
     GLib.timeout_add(1500, ready)
 

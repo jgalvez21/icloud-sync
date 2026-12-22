@@ -127,9 +127,6 @@ class Browser(Gtk.Stack):
         self.connect("notify::visible-child", self._view_changed)
         self._view_changed()
 
-        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
-        drop.connect("drop", self._files_dropped)
-        self.add_controller(drop)
         menu = Gtk.GestureClick(button=3)
         menu.connect("pressed", lambda _g, _n, x, y: actions.show_menu(self, x, y))
         self.add_controller(menu)
@@ -155,10 +152,6 @@ class Browser(Gtk.Stack):
 
     def _activated(self, _view, position):
         self.actions.open(self.store.get_item(position))
-
-    def _files_dropped(self, _target, files, _x, _y):
-        self.actions.upload([f.get_path() for f in files.get_files()], self.folder)
-        return True
 
     def _factory(self, make, fill):
         factory = Gtk.SignalListItemFactory()
@@ -212,7 +205,9 @@ class Browser(Gtk.Stack):
         def dropped(target, text, _x, _y):
             self.actions.move_into(dragged(text), cell.get_item().path, copy=wants_copy(target))
             return True
-        widget.add_controller(drop_target(lambda: cell.get_item() and cell.get_item().is_dir, dropped))
+        a_folder = lambda: cell.get_item() and cell.get_item().is_dir
+        widget.add_controller(drop_target(a_folder, dropped))
+        widget.add_controller(files_target(a_folder, lambda paths: self.actions.upload(paths, cell.get_item().path)))
 
     def _picture(self, image, file):
         icon = texture(kind(file))
@@ -490,6 +485,21 @@ def drop_target(allowed, dropped):
     return drop
 
 
+def files_target(allowed, dropped):
+    """A place to drop files from other apps, such as Ubuntu's Files. They're copied in; the originals stay.
+    dropped(paths) gets them. Where one place is inside another, the inner one has the first say."""
+    drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+    drop.connect("accept", lambda _t, d: bool(not d.get_drag() and d.get_formats().contain_gtype(Gdk.FileList) and allowed()))
+
+    def take(_target, files, _x, _y):
+        paths = [f.get_path() for f in files.get_files() if f.get_path()]      # none for a phone or a web address
+        if paths:
+            dropped(paths)
+        return bool(paths)
+    drop.connect("drop", take)
+    return drop
+
+
 class Column:
     """One column of the columns view."""
 
@@ -509,6 +519,7 @@ class Column:
         self.widget = Gtk.ScrolledWindow(child=view, width_request=230, hscrollbar_policy=Gtk.PolicyType.NEVER,
                                          css_classes=["miller", "miller-column"])
         browser._scrolling(self.widget)
+        self.widget.add_controller(files_target(lambda: browser.actions.mode == "folder", lambda paths: browser.actions.upload(paths, path)))
 
     def show(self, items):
         update(self.store, items)
