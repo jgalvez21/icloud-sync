@@ -54,8 +54,8 @@ class Skipped(Adw.Dialog):
             empty.add(Adw.ActionRow(title="No files are being left out.", activatable=False))
             return
         if items:
-            group = self._group("Can't sync", "These are left alone on both sides and tried again about every hour, "
-                                "or when they change. Ignore one to stop trying and stop hearing about it.")
+            group = self._group("Can't sync", "These are left alone on both sides and tried again within about an "
+                                "hour, or when they change. Ignore one to stop trying and stop hearing about it.")
             for item in items:
                 where = item["folder"] or "iCloud Drive"
                 when = "Trying again now" if item.get("now") else _when(item["at"])

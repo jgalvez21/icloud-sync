@@ -45,7 +45,10 @@ class Rclone:
             env["RCLONE_CONFIG_PASS"] = self.config_pass
             args = [self.binary, "rcd", "--rc-no-auth", "--rc-addr", f"unix://{self.socket_path}",
                     "--config", str(self.config), "--ask-password=false", "--color", "NEVER",
-                    "--retries", "1", "--contimeout", "20s"]
+                    "--retries", "1", "--contimeout", "20s",
+                    # Over HTTP/2, iCloud can announce that it's closing the connection while a file is going up,
+                    # and rclone can't send that file again. Without it, syncing is as fast.
+                    "--disable-http2"]
             if self.cache_dir:
                 args += ["--cache-dir", str(self.cache_dir)]
             self._process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,

@@ -9,6 +9,7 @@ from .safely import flush, save
 
 RECOVERY_DAYS = 30
 RETRY_SKIPPED = 3600
+RETRY_DROPPED = 300          # sooner when it was only the connection
 PARTIAL = ".icsync-part"     # the ending of a file that is still downloading
 
 def boot_id():
@@ -35,7 +36,7 @@ _WHY = [(re.compile(r"sizes? differ", re.I), "iCloud sends a different size than
 
 DROPPED = "The connection to iCloud dropped while copying it."
 _REQUEST = re.compile(r'[A-Z][a-z]+ "https?://[^"\s]*(?:": )?')       # how Go starts an error about a request, before its cause
-_CUT_OFF = re.compile(r"\bEOF\b|broken pipe|connection (?:lost|closed)|closed (?:idle|network) connection|time(?:d )?out", re.I)
+_CUT_OFF = re.compile(r"\bEOF\b|http2: |stream error|broken pipe|connection (?:lost|closed)|closed (?:idle|network) connection|time(?:d )?out", re.I)
 
 def _why(message):
     """A plain reason for rclone's error about one file. Never its links: they carry access tokens."""
@@ -44,13 +45,13 @@ def _why(message):
     for pattern, text in _WHY:
         if pattern.search(_REQUEST.sub("", message)):
             return text
-    if request and (not cause or _CUT_OFF.search(cause) or classify(cause) is ErrorKind.OFFLINE):
+    if not cause or _CUT_OFF.search(cause) or classify(cause) is ErrorKind.OFFLINE:
         return DROPPED
     return scrub(cause)[:160]
 
 def _saved_why(why):
-    """Versions before 0.2.18 saved the start of the link, and cut the cause off."""
-    return DROPPED if why and _REQUEST.match(why) else why or "It couldn't be copied."
+    """Older versions saved the start of the link without the cause, or the cause in rclone's words."""
+    return DROPPED if why and (_REQUEST.match(why) or why.startswith("http2: ")) else why or "It couldn't be copied."
 
 _PART_NAME = re.compile(rf"\.[0-9a-f]{{8}}{re.escape(PARTIAL)}$")
 
@@ -220,7 +221,8 @@ class Syncer:
         skips, aside = self._skips(), set()
         for path, skip in list(skips.items()):
             same = self._seen(path) == skip["seen"]
-            if same and time.time() - skip["at"] < RETRY_SKIPPED:
+            wait = RETRY_DROPPED if _saved_why(skip.get("why")) == DROPPED else RETRY_SKIPPED
+            if same and time.time() - skip["at"] < wait:
                 continue
             del skips[path]
             if same and skip["old"]:
@@ -301,7 +303,7 @@ class Syncer:
     def _bisync(self, force=False, resync=False, max_delete=50):
         self.rc.call("fscache/clear", {})
         backup = self.recovery / f"{datetime.now():%Y-%m-%d %H.%M.%S.%f}"
-        aside, tried_again = self._expire_skips(backup), False
+        aside, tried_again, dropped = self._expire_skips(backup), False, set()
         params = {
             "path1": str(self.local), "path2": self.remote, "workdir": str(self._work),
             "resilient": True, "recover": True, "createEmptySrcDirs": True, "maxLock": "15m",
@@ -349,6 +351,9 @@ class Syncer:
                     if not bad or e.kind in (ErrorKind.OFFLINE, ErrorKind.AUTH, ErrorKind.MASS_DELETE):
                         raise
                     old = self._put_back(backup, bad)
+                    again = {p for p in bad if reasons[p] == DROPPED} - dropped - aside      # an old version put back would look like a conflict
+                    dropped |= again
+                    bad -= again        # these get a second try right away
                     self._save_skips({**skipped, **{p: {"at": time.time(), "seen": self._seen(p), "old": p in old,
                                                         "why": reasons[p]} for p in bad}})
                     error = e
