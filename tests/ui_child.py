@@ -113,6 +113,13 @@ def checks(win):
     assert sync.get_visible() and not win.sync_bar.get_visible() and sync.title.get_label() == "Up to date" and sync.face.get_visible_child_name() == "waiting" and sync.sign.get_icon_name() == "ics-synced-symbolic"
     assert sync.detail.get_label().startswith(("Synced just now", "Last synced")) and sync.now.get_label() == "Next check in about 10 min" and sync.button.get_label() == "Sync now"
     sync.button.emit("clicked"); assert service.calls[-1][0] == "sync_now" and not win.rows["iCloud Drive"].sync.get_visible()
+    # a long file name is shortened, never widening the window past a small screen
+    from icloud_sync.ui.window import first_size
+    service.push(state="syncing", progress=dict(p, current=["Photos/" + "a long name " * 15 + ".m4a", "b.txt"]))
+    assert win.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < 800, win.measure(Gtk.Orientation.HORIZONTAL, -1)
+    assert win.synced.get_tooltip_text() == win.synced.get_label()       # all of it, on hover
+    service.push(state="idle", progress=None)
+    assert first_size([(1920, 1080)]) == first_size([]) == (1000, 640) and first_size([(1920, 1080), (960, 640)]) == (860, 520)
     # while a game runs: says so, with nothing to press, and the bar stays away
     service.push(state="gaming"); assert sync.get_visible() and sync.title.get_label() == "Paused while you play" and not sync.button.get_visible()
     assert sync.now.get_label() == "Carries on when the game closes" and win.synced.get_label() == "Paused while you play" and not win.sync_bar.get_visible()

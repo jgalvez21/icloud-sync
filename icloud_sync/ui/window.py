@@ -42,9 +42,17 @@ def banner(status):
     }.get(status["state"])
 
 
+def first_size(screens):
+    """The window's size when it opens: 1000 by 640, or less so it fits the smallest screen with room for its shadow and a panel.
+    A 1920-pixel-wide screen at double size only has room for 960."""
+    return (min([1000] + [max(620, width - 100) for width, _ in screens]),
+            min([640] + [max(420, height - 120) for _, height in screens]))
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, service):
-        super().__init__(application=app, title="iCloud Sync", default_width=1000, default_height=640,
+        width, height = first_size([(m.get_geometry().width, m.get_geometry().height) for m in Gdk.Display.get_default().get_monitors()])
+        super().__init__(application=app, title="iCloud Sync", default_width=width, default_height=height,
                          width_request=620, height_request=420)
         self.service, self.status = service, None
         self.mode, self.path = "folder", ""
@@ -162,7 +170,9 @@ class Window(Adw.ApplicationWindow):
         self.area.add_controller(files_target(lambda: self.mode == "folder", lambda paths: self.upload(paths, self.path)))
         self.banner = Adw.Banner()
         self.banner.connect("button-clicked", lambda _: self.show_screen(self._banner_screen))
-        self.count, self.synced = Gtk.Label(css_classes=["dim"]), Gtk.Label(css_classes=["dim"])
+        # Shortened when there's no room, so a long file name never widens the window. In the middle, to keep the time left.
+        self.count = Gtk.Label(css_classes=["dim"], ellipsize=Pango.EllipsizeMode.END)
+        self.synced = Gtk.Label(css_classes=["dim"], ellipsize=Pango.EllipsizeMode.MIDDLE)
         main = Adw.ToolbarView(content=self.area)
         main.add_top_bar(header)
         main.add_top_bar(self.banner)
@@ -373,13 +383,13 @@ class Window(Adw.ApplicationWindow):
         self.sync_bar.set_visible(done is not None)
         self.sync_bar.set_fraction(done or 0)
         now, _, action = activity(s)
-        self.synced.set_tooltip_text(next_check(s) or None)
         if s["state"] == "syncing":
             text, file = progress_text(s)[1], copying(s)
             words = now if action == "restart_sync" else "Checking for changes" if done is None \
                 else f"{file}, {text}" if file else f"{text}, {now}"
         words = {"syncing": words if s["state"] == "syncing" else "", "offline": "Offline", "paused": "Paused", "gaming": "Paused while you play"}
         self.synced.set_label(words.get(s["state"]) or ago(s["last_sync"]))
+        self.synced.set_tooltip_text(next_check(s) or self.synced.get_label())      # the whole text, if it was shortened
 
     # --- moving around
 
