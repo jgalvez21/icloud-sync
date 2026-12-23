@@ -3,7 +3,7 @@ import json, os, re, shutil, stat, threading, time, unicodedata, uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from .errors import ErrorKind, RcloneError
+from .errors import ErrorKind, RcloneError, classify, scrub
 from .firstsync import conflict_name, is_empty, listing, prepare, preview
 from .safely import flush, save
 
@@ -33,12 +33,24 @@ _WHY = [(re.compile(r"sizes? differ", re.I), "iCloud sends a different size than
         (re.compile(r"name too long", re.I), "Its name is too long for this computer."),
         (re.compile(r"no space left", re.I), "The disk is full.")]
 
+DROPPED = "The connection to iCloud dropped while copying it."
+_REQUEST = re.compile(r'[A-Z][a-z]+ "https?://[^"\s]*(?:": )?')       # how Go starts an error about a request, before its cause
+_CUT_OFF = re.compile(r"\bEOF\b|broken pipe|connection (?:lost|closed)|closed (?:idle|network) connection|time(?:d )?out", re.I)
+
 def _why(message):
-    """A plain reason for rclone's error about one file."""
+    """A plain reason for rclone's error about one file. Never its links: they carry access tokens."""
+    request = _REQUEST.search(message)
+    cause = message[request.end():] if request else message.split(": ", 1)[-1]
     for pattern, text in _WHY:
-        if pattern.search(message):
+        if pattern.search(_REQUEST.sub("", message)):
             return text
-    return message.split(": ", 1)[-1][:160]
+    if request and (not cause or _CUT_OFF.search(cause) or classify(cause) is ErrorKind.OFFLINE):
+        return DROPPED
+    return scrub(cause)[:160]
+
+def _saved_why(why):
+    """Versions before 0.2.18 saved the start of the link, and cut the cause off."""
+    return DROPPED if why and _REQUEST.match(why) else why or "It couldn't be copied."
 
 _PART_NAME = re.compile(rf"\.[0-9a-f]{{8}}{re.escape(PARTIAL)}$")
 
@@ -167,7 +179,7 @@ class Syncer:
 
     def skip_details(self):
         """{file: {"why": reason, "at": when it last failed}}"""
-        return {p: {"why": s.get("why") or "It couldn't be copied.", "at": s.get("at") or 0} for p, s in self._skips().items()}
+        return {p: {"why": _saved_why(s.get("why")), "at": s.get("at") or 0} for p, s in self._skips().items()}
 
     def ignored_files(self):
         try:
