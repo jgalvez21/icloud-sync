@@ -49,6 +49,22 @@ class CoreTest(RcloneCase):
         self.core.move("Work/New", "Other/New"); self.assertEqual((self.cloud / "Other/New/w2.txt").read_text(), "w")
         self.assertFalse((self.local / "New").exists())
 
+    def test_deleting_what_is_only_in_icloud(self):
+        self.setup_sync()
+        (self.cloud / "Work/late.txt").write_text("l"); (self.cloud / "Work/Late").mkdir(); (self.cloud / "Work/Late/x").write_text("x")
+        self.core.trash("Work/late.txt", False); self.core.trash("Work/Late", True)
+        self.assertEqual([p.name for p in (self.cloud / "Work").iterdir()], ["w.txt"])
+        self.assertTrue((self.local / "w.txt").exists())
+        with self.assertRaises(Exception): self.core.trash("Work/nowhere.txt", False)
+
+    def test_a_missing_synced_folder_deletes_nothing_in_icloud(self):
+        self.setup_sync()
+        self.local.rename(self.tmp / "unplugged")
+        with self.assertRaises(ValueError): self.core.trash("Work/w.txt", False)
+        self.local.mkdir()      # an unmounted disk leaves its empty folder
+        with self.assertRaises(ValueError): self.core.trash("Work/w.txt", False)
+        self.assertTrue((self.cloud / "Work/w.txt").exists())
+
     def test_paste_copies_and_moves_many_without_overwriting(self):
         self.setup_sync()
         (self.cloud / "Other/Sub").mkdir(); (self.cloud / "Other/Sub/s.txt").write_text("s")

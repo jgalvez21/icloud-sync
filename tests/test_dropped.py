@@ -9,6 +9,7 @@ class DroppedTest(RcloneCase):
     def setUp(self):
         super().setUp()
         self.local, self.files, self.drops, self.tries = self.tmp / "local", {"a.txt": b"a", "b.txt": b"b"}, {}, 0
+        self.on_put = lambda name: None
         # drops: {file: how many of the sync's tries lose the connection}
         self.local.mkdir()
         test = self
@@ -30,7 +31,12 @@ class DroppedTest(RcloneCase):
                     self.close_connection = True        # no answer at all
                     return
                 test.files[self.name()] = data
+                test.on_put(self.name())
                 self.reply(201)
+
+            def do_DELETE(self):
+                test.files.pop(self.name(), None)
+                self.reply(204)
 
             def do_GET(self):
                 data = test.files[self.name()]
@@ -68,7 +74,7 @@ class DroppedTest(RcloneCase):
         def call(command, params, *a, **k):
             if command == "sync/bisync":
                 self.tries += 1
-                params = {**params, "_config": {**params["_config"], "LowLevelRetries": 1}}     # rclone can't repeat iCloud's uploads
+                params = {**params, "_config": {**params["_config"], "LowLevelRetries": 1, "Transfers": 1}}     # rclone can't repeat iCloud's uploads
             return real(command, params, *a, **k)
         patch = mock.patch.object(self.rc, "call", side_effect=call)
         patch.start(); self.addCleanup(patch.stop)
@@ -101,6 +107,30 @@ class DroppedTest(RcloneCase):
         self.assertEqual((self.local / "a.txt").read_bytes(), b"new " * 5000)
         self.assertEqual(sorted(p.name for p in self.local.iterdir()), ["a.txt", "b.txt"])
         self.assertEqual(set(self.files), {"a.txt", "b.txt"})
+
+    def test_deleted_here_while_syncing_is_a_deletion(self):
+        (self.local / "0 first").write_bytes(b"0"); (self.local / "b.txt").write_bytes(b"edited"); (self.local / "new").write_bytes(b"n")
+
+        def delete(name):       # the sync has listed these by now, but not copied them
+            if name == "0 first":
+                (self.local / "b.txt").unlink(missing_ok=True); (self.local / "new").unlink(missing_ok=True)
+        self.on_put = delete
+        r = self.s.run()
+        self.assertTrue(r.ok, r); self.assertEqual((r.skipped, r.conflicts), ([], []))
+        self.assertEqual(self.tries, 2); self.assertEqual(set(self.files), {"0 first", "a.txt"})
+        self.assertTrue(self.s.run().ok)
+        self.assertEqual(sorted(p.name for p in self.local.iterdir()), ["0 first", "a.txt"])
+
+    def test_deleted_here_while_it_changed_in_icloud_keeps_icloud_version(self):
+        (self.local / "0 first").write_bytes(b"0"); (self.local / "b.txt").write_bytes(b"edited")
+
+        def delete(name):
+            if name == "0 first":
+                (self.local / "b.txt").unlink(missing_ok=True); self.files["b.txt"] = b"from the phone"
+        self.on_put = delete
+        r = self.s.run()
+        self.assertTrue(r.ok, r); self.assertEqual((r.skipped, r.conflicts), ([], []))
+        self.assertEqual((self.local / "b.txt").read_bytes(), b"from the phone"); self.assertEqual(self.files["b.txt"], b"from the phone")
 
     def test_rclone_avoids_http2(self):
         # Over HTTP/2 a server can announce that it's closing while a file is going up, and rclone can't send it again.

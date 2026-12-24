@@ -365,6 +365,14 @@ class Core:
         local = self._local(path, is_dir)
         if not local:
             return self.drive.trash(path, is_dir)
+        if not os.path.lexists(local):      # only in iCloud: not downloaded yet, or it can't be
+            problem = self.syncer._folder_problem()
+            if problem:         # an unplugged disk, say: everything would seem to be only in iCloud
+                raise ValueError(problem)
+            self.drive.trash(path, is_dir)
+            inner = self._inner(path)
+            self.syncer.retry_skipped([p for p in self.syncer.skipped() if _inside(p, inner)])      # nothing left to report
+            return self.scheduler.changed()
         from gi.repository import Gio
         Gio.File.new_for_path(str(local)).trash(None)
         self.scheduler.changed()

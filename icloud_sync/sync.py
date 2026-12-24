@@ -63,6 +63,11 @@ def _bad_reasons(log):
     """{file: why} for the files rclone couldn't copy."""
     return {_PART_NAME.sub("", name): _why(message) for name, message in _BAD_FILE.findall(log)}
 
+def _missing_files(log):
+    """The files rclone listed but didn't find when it came to copy them."""
+    return {name for name, message in _BAD_FILE.findall(log)
+            if re.search(r"failed to open source.*no such file or directory", message, re.I)}
+
 _OUT_OF_SYNC = re.compile(r"not (?:found|equal) in .* - (.+)$", re.M)
 
 def _literal(path):
@@ -303,7 +308,7 @@ class Syncer:
     def _bisync(self, force=False, resync=False, max_delete=50):
         self.rc.call("fscache/clear", {})
         backup = self.recovery / f"{datetime.now():%Y-%m-%d %H.%M.%S.%f}"
-        aside, tried_again, dropped = self._expire_skips(backup), False, set()
+        aside, tried_again, dropped, deleted = self._expire_skips(backup), False, set(), set()
         params = {
             "path1": str(self.local), "path2": self.remote, "workdir": str(self._work),
             "resilient": True, "recover": True, "createEmptySrcDirs": True, "maxLock": "15m",
@@ -350,6 +355,11 @@ class Syncer:
                     bad = set(reasons) - set(skipped)
                     if not bad or e.kind in (ErrorKind.OFFLINE, ErrorKind.AUTH, ErrorKind.MASS_DELETE):
                         raise
+                    # Deleted here since the sync listed it. Leaving it out would lose its record, and iCloud's copy
+                    # would later come back as if it were new. The next try sees the deletion.
+                    gone = {p for p in _missing_files(e.raw) & bad if not os.path.lexists(self.local / p)} - deleted
+                    deleted |= gone
+                    bad -= gone
                     old = self._put_back(backup, bad)
                     again = {p for p in bad if reasons[p] == DROPPED} - dropped - aside      # an old version put back would look like a conflict
                     dropped |= again
